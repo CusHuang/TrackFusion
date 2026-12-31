@@ -171,10 +171,14 @@
   lastSession:async()=>{await loadPrefs();const {layout,inputs}=prefs.lastSession,names=[];for(const item of inputs){const name=async id=>{if(!id)return null;try{return (await native('mediaInfo',{id}))?.name||null;}catch{return null;}};names.push({video:await name(item.video),telemetry:await name(item.telemetry)});}return {layout,inputs:names};},
   openLastInput:async(source,kind)=>{await loadPrefs();const id=prefs.lastSession.inputs[source]?.[kind];if(!id||!['video','telemetry'].includes(kind))return null;let entry=null;try{entry=await native('mediaInfo',{id,withVideoInfo:kind==='video'});}catch{}if(!entry)throw Error(say('找不到上次的檔案（可能已在 iPad 素材管理中刪除）。','Last file not found (it may have been removed in iPad media storage).'));const asset=remember(entry);return kind==='video'?videoResult(asset):readTelemetryAsset(asset);},
   // ---- export ----
-  exportVideo:async request=>{if(typeof window.trackFusionIPadExport==='function')return window.trackFusionIPadExport(request,{assets,native});throw Error(exportUnavailable);},
-  cancelExport:async()=>{try{await native('cancelExport');}catch{}return true;},
-  revealExport:async()=>native('shareExport'),
+  exportVideo:async request=>{if(typeof window.trackFusionIPadExport==='function')return window.trackFusionIPadExport(request,{assets,native,progress:data=>listeners.exportProgress.forEach(fn=>{try{fn(data);}catch{}})});throw Error(exportUnavailable);},
+  cancelExport:async()=>{try{window.trackFusionIPadExport?.cancel?.();await native('cancelExport');}catch{}return true;},
+  revealExport:async()=>window.trackFusionIPadExport?.reveal?window.trackFusionIPadExport.reveal():native('shareExport'),
   onExportProgress:fn=>{listeners.exportProgress.add(fn);return()=>listeners.exportProgress.delete(fn);}
  };
- if(handler||web||window.trackFusionNativeMock){window.apexDesktop=api;window.trackFusionIPad={assets,native,readBytes,readText,videoMetadata,loadPrefs,remember,isExportRender,web:!!web,on:(name,fn)=>{listeners[name]?.add(fn);return()=>listeners[name]?.delete(fn);}};document.documentElement.classList.add('ipad-app');if(web)document.documentElement.classList.add('ipad-web');}
+ if(handler||web||window.trackFusionNativeMock){window.apexDesktop=api;window.trackFusionIPad={assets,native,readBytes,readText,videoMetadata,loadPrefs,remember,isExportRender,web:!!web,on:(name,fn)=>{listeners[name]?.add(fn);return()=>listeners[name]?.delete(fn);}};document.documentElement.classList.add('ipad-app');if(web)document.documentElement.classList.add('ipad-web');
+  // Platform rule (user, v0.1.150): iPad / iPhone only view and compare; the web app on Windows / macOS may export.
+  // iPadOS "desktop website" mode reports Macintosh, so a touch Mac UA counts as iPad.
+  const ua=navigator.userAgent||'',ios=/iPad|iPhone|iPod/.test(ua)||(/Macintosh/.test(ua)&&(navigator.maxTouchPoints>1||'ontouchend' in document));
+  if(web&&!ios&&/Windows|Macintosh|Mac OS X/.test(ua))document.documentElement.classList.add('web-desktop');}
 })();

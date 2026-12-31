@@ -5,7 +5,9 @@ html.ipad-web{touch-action:manipulation}
 /* AI assistants need the desktop CLI tools. */
 html.ipad-app .ai-account-buttons,html.ipad-app #ai-chat-panel,html.ipad-app #ai-account-dialog{display:none!important}
 /* No MP4 export on iPad (the user views/compares there); framing/scale stay because they also drive the preview. */
-html.ipad-app label:has(#export-hud),html.ipad-app #export-resolution,html.ipad-app #export-framerate,html.ipad-app #export-source-info,html.ipad-app #export-mp4,html.ipad-app #open-export-output,html.ipad-app #cancel-export,html.ipad-app #export-progress,html.ipad-app .lap-export-controls,html.ipad-app .workflow-export{display:none!important}
+html.ipad-app label:has(#export-hud),html.ipad-app #export-resolution,html.ipad-app #export-framerate,html.ipad-app #export-source-info,html.ipad-app #open-export-output{display:none!important}
+/* iPad / iPhone (and the Playgrounds build): no export at all. Windows / macOS browsers (html.web-desktop) record the preview (web-export.js, v0.1.150). */
+html.ipad-app:not(.web-desktop) #export-mp4,html.ipad-app:not(.web-desktop) #cancel-export,html.ipad-app:not(.web-desktop) #export-progress,html.ipad-app:not(.web-desktop) .lap-export-controls,html.ipad-app:not(.web-desktop) .workflow-export{display:none!important}
 /* v0.1.149: iPad / iPhone show no export at all; the whole export block goes (framing and crop stay in the playback bar's 畫面取景). */
 /* Maps: one finger pans/taps, two fingers pinch (ipad.js turns the pinch into the existing wheel zoom). */
 html.ipad-app .dual-map-svg,html.ipad-app #sector-map-preview svg{touch-action:none;-webkit-user-select:none;user-select:none}
