@@ -672,6 +672,13 @@ module.exports={alignAsset,runAlignmentWorker,alignCameraClock};
  const cache=Object.create(null);
  const files=new Map();
  let Buffer;
+ // Node globals the bundled modules use. Safari has no setImmediate (insta-imu yields with it), which made every
+ // video IMU read fail on iPad while Node tests passed (v0.1.149). MessageChannel avoids setTimeout's 4 ms clamp.
+ const setImmediate=typeof globalThis.setImmediate==='function'?globalThis.setImmediate.bind(globalThis):(()=>{
+  if(typeof MessageChannel!=='function')return (fn,...args)=>setTimeout(fn,0,...args);
+  const channel=new MessageChannel(),queue=[];channel.port1.onmessage=()=>{const job=queue.shift();if(job)job[0](...job[1]);};
+  return (fn,...args)=>{queue.push([fn,args]);channel.port2.postMessage(0);};
+ })();
  const key=spec=>{spec=String(spec);if(spec.startsWith('node:'))return spec.slice(5);if(builtins[spec])return spec;return spec.replace(/^.*\//,'').replace(/\.(c?js)$/,'');};
  const pathShim={
   sep:'/',

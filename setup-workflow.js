@@ -1,7 +1,9 @@
 'use strict';
 let followOverlap=trimState.end===null&&trimState.start===0&&!trimState.locked,exportBusy=false,lastOverlapKey='';
 function calculateOverlap(s=sessions[0]){const video=videoDuration(s),ranges=s.timelineRanges?.length>1?s.timelineRanges:[{start:0,end:s.duration}],matches=ranges.map(r=>({start:Math.max(0,r.start+s.offset),end:Math.min(video,r.end+s.offset)})).filter(r=>r.end>r.start).sort((a,b)=>(b.end-b.start)-(a.end-a.start)),best=matches[0]||{start:0,end:0},start=best.start,end=best.end;return {start,end,duration:Math.max(0,end-start),valid:video>0&&s.points.length>0&&end>start,csvStart:start-s.offset,csvEnd:end-s.offset}}
-firstSummary.textContent='一次設定 · 對齊／剪輯／匯出';firstTimeline.open=false;
+// iPad / iPhone (web build): viewing and comparing only, so no export wording or controls (user, v0.1.149).
+const workflowLabel=document.documentElement.classList.contains('ipad-app')?'對齊／剪輯':'對齊／剪輯／匯出';
+firstSummary.textContent='一次設定 · '+workflowLabel;firstTimeline.open=false;
 const overlapInfo=document.createElement('div');overlapInfo.className='workflow-overlap';overlapInfo.innerHTML='<div><b>影片與 CSV 重疊範圍</b><span id="overlap-description"></span></div><button id="use-overlap">使用重疊範圍</button>';timelinePanel.append(overlapInfo,trimPanel);
 const exportControls=document.createElement('div');exportControls.className='workflow-export';exportControls.innerHTML='<label><input id="export-hud" type="checkbox" checked> 含儀表</label><select id="export-resolution" aria-label="輸出解析度"><option value="source">原始解析度</option></select><button id="export-mp4">匯出 MP4</button><button id="open-export-output">Open output folder</button><button id="finish-setup">收起設定</button><button id="cancel-export" hidden>取消匯出</button><progress id="export-progress" value="0" max="100" hidden></progress><small id="workflow-status" role="status"></small>';trimPanel.append(exportControls);$('#open-export-output').onclick=()=>window.apexDesktop?.revealExport?.().catch(error=>msg(error.message));
 // Export padding uses original video seconds, independent of preview lap/trim locks.
@@ -69,8 +71,8 @@ function refreshWorkflow(force=false){refreshExportResolutions();const s=session
 const timelineBeforeWorkflow=renderTimelines;renderTimelines=function(){timelineBeforeWorkflow();timelinePanel.append(overlapInfo,trimPanel);refreshWorkflow(true)};
 const clockBeforeWorkflow=updateClock;updateClock=function(){clockBeforeWorkflow();refreshWorkflow()};
 const originalAlignmentMode=toggleAlignmentMode;
-toggleAlignmentMode=function(force){const enter=force===undefined?!alignmentModeSnapshot:force;if(!enter&&exportBusy)return;originalAlignmentMode(force);if(!alignmentModeSnapshot){firstTimeline.open=false;alignmentModeButton.textContent='對齊／剪輯／匯出'}refreshWorkflow(true)};
-alignmentModeButton.textContent='對齊／剪輯／匯出';
+toggleAlignmentMode=function(force){const enter=force===undefined?!alignmentModeSnapshot:force;if(!enter&&exportBusy)return;originalAlignmentMode(force);if(!alignmentModeSnapshot){firstTimeline.open=false;alignmentModeButton.textContent=workflowLabel}refreshWorkflow(true)};
+alignmentModeButton.textContent=workflowLabel;
 firstTimeline.ontoggle=()=>{if(firstTimeline.open&&!alignmentModeSnapshot)toggleAlignmentMode(true);else if(!firstTimeline.open&&alignmentModeSnapshot)toggleAlignmentMode(false)};
 function closeSetupWorkflow(){if(effectiveTrim().duration>0){setTrimLock(true);if(alignmentModeSnapshot)alignmentModeSnapshot.trimLocked=true}if(alignmentModeSnapshot)toggleAlignmentMode(false);firstTimeline.open=false}
 $('#finish-setup').onclick=closeSetupWorkflow;

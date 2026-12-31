@@ -191,7 +191,7 @@
   };
   if(document.body)show();else document.addEventListener('DOMContentLoaded',show,{once:true});
  }
- function applyUpdate(worker){wantReload=true;worker.postMessage('skipWaiting');}
+ function applyUpdate(worker){if(worker.state==='activated'||worker.state==='redundant'){location.reload();return;}wantReload=true;worker.postMessage('skipWaiting');}
  // The whole bar is the update button (user, v0.1.148); ✕ only hides it until the next check.
  function offerUpdate(worker){
   const show=()=>{
@@ -208,8 +208,11 @@
  if(serviceWorkers){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(wantReload){wantReload=false;location.reload();}});
   window.addEventListener('load',()=>{
+   // Only a page that was already running an older copy may be offered an update: on a first visit the new worker
+   // installs, claims the page and activates by itself (WebKit reports a controller during that install) (v0.1.149).
+   const hadController=!!navigator.serviceWorker.controller;
    navigator.serviceWorker.register('sw.js').then(registration=>{
-    const offer=()=>{if(registration.waiting&&navigator.serviceWorker.controller)offerUpdate(registration.waiting);};
+    const offer=()=>{if(hadController&&registration.waiting&&registration.waiting!==registration.active)offerUpdate(registration.waiting);};
     offer();
     registration.addEventListener('updatefound',()=>{const installing=registration.installing;installing?.addEventListener('statechange',()=>{if(installing.state==='installed')offer();});});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')registration.update().catch(()=>{});});
@@ -218,6 +221,16 @@
    }).catch(error=>console.warn('service worker',error));
   });
  }
+ // Running version, always on screen (user, v0.1.149). build.txt comes from the service-worker cache, so it is the version actually running.
+ function buildBadge(){
+  fetch('build.txt').then(r=>r.ok?r.text():'').then(text=>{const build=text.trim();if(!build)return;
+   document.getElementById('web-build-badge')?.remove();
+   const b=document.createElement('button');b.type='button';b.id='web-build-badge';b.textContent='v'+build.split(' ')[0];b.title=build;
+   b.onclick=async()=>{b.textContent=say('檢查中…','Checking…');const result=await checkUpdate().catch(()=>'offline');b.textContent='v'+build.split(' ')[0];
+    if(result==='latest')alert(say('已經是最新版本：','Up to date: ')+build);else if(result==='offline')alert(say('沒有網路，無法檢查更新。目前版本：','Offline. Current version: ')+build);else if(result==='unsupported')alert(build);};
+   const brand=document.querySelector('header .brand');if(brand)brand.append(b);else document.body.append(b);}).catch(()=>{});
+ }
+ window.addEventListener('load',buildBadge);
  async function checkUpdate(){
   if(!serviceWorkers)return 'unsupported';
   const registration=await navigator.serviceWorker.getRegistration();if(!registration)return 'unsupported';
