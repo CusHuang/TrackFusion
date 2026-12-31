@@ -31,9 +31,16 @@
  function seedLayouts(){
   return seeding||=(async()=>{
    try{
-    const response=await fetch('seed/layouts/index.json');if(!response.ok)return;const names=await response.json();if(!Array.isArray(names))return;
-    let done=[];try{done=JSON.parse((await get('data','seeded-layouts.json'))?.text||'[]');}catch{}
-    for(const name of names){if(typeof name!=='string'||done.includes(name)||!/^layout-[A-Za-z0-9-]+\.json$/.test(name))continue;const key='layouts/'+name;if(!(await get('data',key))){const file=await fetch('seed/layouts/'+name);if(!file.ok)continue;await put('data',key,{text:await file.text(),mtime:Date.now()});}done.push(name);}
+    // Index v2 (v0.1.151): {layouts:[{file,rev}],remove:[file]}; v1 was a plain array of file names.
+    // A new layout is added; one this device got from an earlier build is rewritten when its revision changes
+    // (producer edits win over edits made on this device); retired layouts are moved to .deleted/.
+    const response=await fetch('seed/layouts/index.json',{cache:'no-cache'});if(!response.ok)return;const index=await response.json();
+    const valid=name=>typeof name==='string'&&/^layout-[A-Za-z0-9-]+\.json$/.test(name);
+    const list=Array.isArray(index)?index.map(file=>({file,rev:''})):Array.isArray(index?.layouts)?index.layouts:[],retired=Array.isArray(index?.remove)?index.remove:[];
+    let done={};try{const raw=JSON.parse((await get('data','seeded-layouts.json'))?.text||'{}');done=Array.isArray(raw)?Object.fromEntries(raw.filter(valid).map(name=>[name,''])):raw&&typeof raw==='object'?raw:{};}catch{}
+    for(const item of list){const name=item?.file,rev=String(item?.rev||'');if(!valid(name)||(Object.hasOwn(done,name)&&done[name]===rev))continue;const key='layouts/'+name;
+     if(!(await get('data',key))||Object.hasOwn(done,name)){const file=await fetch('seed/layouts/'+name);if(!file.ok)continue;await put('data',key,{text:await file.text(),mtime:Date.now()});}done[name]=rev;}
+    for(const name of retired){if(!valid(name))continue;const key='layouts/'+name,record=await get('data',key);if(record){await put('data','.deleted/'+Date.now()+'-layouts-'+name,record);await remove('data',key);}delete done[name];}
     await put('data','seeded-layouts.json',{text:JSON.stringify(done),mtime:Date.now()});
    }catch(error){console.warn('seed layouts',error);}
   })();

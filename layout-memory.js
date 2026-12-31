@@ -3,7 +3,10 @@
 if(new URLSearchParams(location.search).get('render')!=='export'){
  const key='trackfusion.last-layout.v1',revisions=[0,0];let targetRevision=0,modeRevision=0,memoryError=false;
  const originalReference=applyReferenceLayout,originalPersonal=applyPersonalLayout;
- function validChoice(value){return typeof value==='string'&&(value===''||[...referenceGroup.querySelectorAll('option')].some(o=>o.value===value)||/^personal:[^/\\]{1,240}$/.test(value));}
+ // v0.1.151 (user): the four layouts derived from 自訂1 replace every built-in reference preset, so the built-in group
+ // leaves the picker and an old remembered preset falls back to the standard layout.
+ if(referenceGroup.isConnected)referenceGroup.remove();
+ function validChoice(value){return typeof value==='string'&&(value===''||/^personal:[^/\\]{1,240}$/.test(value));}
  // Desktop builds also keep the choice in the main-process preferences file (survives a lost Chromium storage folder).
  let restored=false;
  function remember(){
@@ -27,11 +30,15 @@ if(new URLSearchParams(location.search).get('render')!=='export'){
  async function restore(){try{await restoreChoices();}finally{restored=true;}}
  // Default layout (user, v0.1.148): the personal layout named 自訂1 / Custom1 when A has no remembered choice
  // or only the built-in default; a reference preset or another personal layout chosen by the user still wins.
- function defaultChoice(){const layout=allPersonalLayouts().find(item=>/^(自訂\s*1|Custom\s*1)$/i.test(String(item.name||'').trim()));return layout?'personal:'+layout.id:'';}
+ // v0.1.151: 自訂1 was renamed 標準 · 全資訊 (the standard the other three are derived from); the old names still match.
+ function defaultChoice(){const layout=allPersonalLayouts().find(item=>/^(標準\s*·\s*全資訊|Standard|自訂\s*1|Custom\s*1)$/i.test(String(item.name||'').trim()));return layout?'personal:'+layout.id:'';}
  async function restoreChoices(){
   const versions=[...revisions],targetVersion=targetRevision,modeVersion=modeRevision;
   const data=await readMemory()||{choices:['',''],target:0,dual:false};
   await refreshPersonalLayouts();
+  // A remembered personal layout that was deleted (自訂2, 自訂版面 1 in v0.1.151) falls back like an empty choice.
+  const exists=choice=>!choice.startsWith('personal:')||allPersonalLayouts().some(item=>item.id===choice.slice(9));
+  for(let source=0;source<2;source++)if(data.choices[source]&&!exists(data.choices[source]))data.choices[source]='';
   if(!data.choices[0])data.choices[0]=defaultChoice();
   for(let source=0;source<2;source++){
    const choice=data.choices[source],current=()=>revisions[source]===versions[source]&&(source===0||modeRevision===modeVersion);
