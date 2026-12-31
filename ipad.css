@@ -42,3 +42,18 @@ html.ipad-app input[type=checkbox]{width:18px;height:18px}
 /* Always-visible web build label (v0.1.149); tap = check for updates. */
 #web-build-badge{position:fixed;left:calc(6px + env(safe-area-inset-left));bottom:calc(4px + env(safe-area-inset-bottom));z-index:2147481000;padding:3px 7px;background:#0d1520cc;color:#9fb3c8;border:1px solid #42d9ee44;border-radius:6px;font:11px/1.2 system-ui,sans-serif;cursor:pointer}
 header .brand #web-build-badge{position:static;margin-left:10px;vertical-align:middle}
+/* Web full screen (v0.1.152): only the preview, play and the draggable timeline remain. */
+#web-fullscreen-exit{display:none}
+body.web-fullscreen>header,body.web-fullscreen .preview-head,body.web-fullscreen #web-build-badge{display:none!important}
+body.web-fullscreen>main{height:100dvh!important;--app-header-height:0px}
+body.web-fullscreen .workspace{padding:6px 10px calc(6px + env(safe-area-inset-bottom)) !important;background:#000}
+body.web-fullscreen .workspace>:not(#screens,#seek,#persistent-playback){display:none!important}
+body.web-fullscreen #screens{flex:1 1 auto;min-height:0}
+body.web-fullscreen #screens .screen{border-color:transparent}
+body.web-fullscreen #seek{display:block!important;min-height:34px;margin:6px 0 0;accent-color:var(--ui-play,#8ed6aa)}
+body.web-fullscreen #persistent-playback{margin:2px 0 0;min-height:40px;border-top:0;background:transparent}
+body.web-fullscreen #persistent-playback>:not(.playback-primary-controls,#web-fullscreen-exit){display:none!important}
+body.web-fullscreen #web-fullscreen-exit{display:inline-flex;align-items:center;margin-left:auto;min-height:34px;padding:6px 14px}
+body.web-fullscreen #web-stall-notice{bottom:calc(96px + env(safe-area-inset-bottom))}
+/* Playback stall notice (v0.1.152). */
+#web-stall-notice{position:fixed;left:50%;bottom:calc(120px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147481500;padding:8px 14px;background:#1a1208ee;color:#ffd79a;border:1px solid #c98a2a;border-radius:8px;font:13px/1.4 system-ui,sans-serif;pointer-events:none}

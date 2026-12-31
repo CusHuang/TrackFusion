@@ -180,5 +180,7 @@
   // Platform rule (user, v0.1.150): iPad / iPhone only view and compare; the web app on Windows / macOS may export.
   // iPadOS "desktop website" mode reports Macintosh, so a touch Mac UA counts as iPad.
   const ua=navigator.userAgent||'',ios=/iPad|iPhone|iPod/.test(ua)||(/Macintosh/.test(ua)&&(navigator.maxTouchPoints>1||'ontouchend' in document));
-  if(web&&!ios&&/Windows|Macintosh|Mac OS X/.test(ua))document.documentElement.classList.add('web-desktop');}
+  if(web&&!ios&&/Windows|Macintosh|Mac OS X/.test(ua))document.documentElement.classList.add('web-desktop');
+  // v0.1.152 (user): iPad / iPhone are for watching, so 乾淨預覽 starts on there (still switchable).
+  if(!document.documentElement.classList.contains('web-desktop')){const clean=()=>{const box=document.getElementById('clean');if(!box||box.checked)return;box.checked=true;document.getElementById('screens')?.classList.add('clean');};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',clean);else clean();}}
 })();
