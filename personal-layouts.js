@@ -14,7 +14,7 @@ function personalLayoutSnapshot(name){return {version:1,name,presetSource:Number
 const personalLayoutNameOrder=new Intl.Collator('zh-Hant',{numeric:true,sensitivity:'base'});
 function allPersonalLayouts(){const merged=new Map(personalLayouts.map(item=>[item.id,item]));for(const draft of layoutDrafts.values())merged.set(draft.id,{id:draft.id,name:draft.name});return [...merged.values()].filter(item=>!deletingLayouts.has(item.id)).sort((a,b)=>standardLayoutRank(a)-standardLayoutRank(b)||personalLayoutNameOrder.compare(a.name,b.name)||String(a.id).localeCompare(String(b.id)))}
 // v0.1.151: the standard layout (the one the others are derived from) heads the list.
-function standardLayoutRank(item){return /^(標準\s*·\s*全資訊|Standard)$/i.test(String(item?.name||'').trim())?0:1}
+function standardLayoutRank(item){const name=String(item?.name||'').trim();return /^(標準\s*·\s*全資訊|Standard)$/i.test(name)?0:/^簡易\s*·\s*RaceChrono$/i.test(name)?2:1}
 function updatePersonalActions(){const custom=$('#reference-layout').value.startsWith('personal:');renameLayoutButton.disabled=deleteLayoutButton.disabled=layoutLibraryBusy||!custom;$('#save').disabled=saveAsLayoutButton.disabled=layoutLibraryBusy}
 function layoutNameKey(name){return String(name).trim().toLocaleLowerCase()}
 function assertUniqueLayoutName(name,exceptId=null){if(allPersonalLayouts().some(item=>item.id!==exceptId&&layoutNameKey(item.name)===layoutNameKey(name))||pendingLayoutNames.has(layoutNameKey(name)))throw Error('同名版面已存在，請使用儲存更新目前版面，或換一個名稱。')}

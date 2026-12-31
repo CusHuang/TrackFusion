@@ -50,3 +50,39 @@ sources=function(){fileSources();$$('.source').forEach((card,i)=>{const all=chan
 const sourceAwareLoadCSV=loadCSV;
 loadCSV=async function(i,file){await sourceAwareLoadCSV(i,file);const s=sessions[i],gpsSpeed=channelRegistry(s).find(c=>c.group==='gps'&&c.metric==='speed');if(gpsSpeed){s.map.speed=gpsSpeed.index;s.speedUnit=gpsSpeed.unit==='m/s'?'m/s':gpsSpeed.unit==='mph'?'mph':'km/h'}for(const w of widgets.filter(w=>w.source===i&&!w.channel&&!['gps','lap'].includes(w.metric))){const c=preferredChannel(w,s);if(c)bindChannel(w,c)}sources();widgetList();editor();renderHUD()};
 sources();widgetList();editor();renderHUD();
+// GPS-derived G (v0.1.153): a phone-only RaceChrono session (v1 CSV, or an RCZ without a vehicle-aligned accelerometer)
+// has no G columns, so the G gauges stayed empty. When a session has no usable channel for lateral / longitudinal /
+// combined G but has GPS speed plus heading (or coordinates), virtual *CALC channels supply them: longitudinal = change
+// of speed over ±0.25 s, lateral = speed × change of heading (RaceChrono sign: turning left is positive). Real channels always win.
+const gpsGChannels={lateralG:['Lateral acceleration (from GPS) *CALC',-3,'gps-lat'],longitudinalG:['Longitudinal acceleration (from GPS) *CALC',-4,'gps-lon'],g:['Combined acceleration (from GPS) *CALC',-5,'gps-g']};
+const gpsGCache=new WeakMap();
+function gpsGSource(s,all){const speed=all.find(c=>c.group==='gps'&&c.metric==='speed'&&c.count>0)||all.find(c=>c.metric==='speed'&&c.count>0),bearing=all.find(c=>c.metric==='bearing'&&c.count>0);return speed&&(bearing||(s.map?.lat!=null&&s.map?.lon!=null))?{speed,bearing}:null;}
+const channelsBeforeGpsG=channelRegistry;
+channelRegistry=function(s){const all=channelsBeforeGpsG(s);if(!s?.points?.length||all.some(c=>c.virtual?.startsWith('gps-')))return all;const source=gpsGSource(s,all);if(!source)return all;const extra=[];for(const[metric,[header,index,virtual]]of Object.entries(gpsGChannels)){if(all.some(c=>c.metric===metric&&c.count>0))continue;extra.push({index,header,occurrence:0,group:'calc',metric,unit:'G',label:metrics[metric][0]+' (GPS)',count:1,virtual});}return extra.length?[...all,...extra]:all;};
+function gpsGTable(s){
+ const cached=gpsGCache.get(s.points);if(cached)return cached;const table=new Map();gpsGCache.set(s.points,table);
+ const source=gpsGSource(s,channelsBeforeGpsG(s));if(!source)return table;
+ const pts=s.points,n=pts.length,unit=source.speed.unit,scale=unit==='m/s'?1:/mph/i.test(unit)?.44704:1/3.6;
+ const speed=new Float64Array(n),heading=new Float64Array(n),rad=Math.PI/180;
+ for(let i=0;i<n;i++){const v=Number(pts[i].row[source.speed.index]);speed[i]=Number.isFinite(v)?v*scale:NaN;
+  if(source.bearing){const b=Number(pts[i].row[source.bearing.index]);heading[i]=Number.isFinite(b)?b*rad:NaN;}}
+ if(!source.bearing){const lat=i=>Number(pts[i].row[s.map.lat]),lon=i=>Number(pts[i].row[s.map.lon]);for(let i=0;i<n;i++){const a=Math.max(0,i-1),b=Math.min(n-1,i+1),y=(lon(b)-lon(a))*Math.cos(lat(i)*rad),x=lat(b)-lat(a);heading[i]=x||y?Math.atan2(y,x):NaN;}}
+ // Unwrap the heading so differences across north (359° → 1°) stay small.
+ const unwrapped=new Float64Array(n);let offset=0,prev=NaN;for(let i=0;i<n;i++){let h=heading[i];if(!Number.isFinite(h)){unwrapped[i]=NaN;continue;}if(Number.isFinite(prev)){const d=h+offset-prev;if(d>Math.PI)offset-=2*Math.PI;else if(d<-Math.PI)offset+=2*Math.PI;}unwrapped[i]=h+offset;prev=unwrapped[i];}
+ const G=9.80665,half=.25;let lo=0,hi=0;
+ for(let i=0;i<n;i++){const t=pts[i].t;while(pts[lo].t<t-half)lo++;if(hi<i)hi=i;while(hi+1<n&&pts[hi+1].t<=t+half)hi++;const dt=pts[hi].t-pts[lo].t;
+  if(!(dt>.05)||!Number.isFinite(speed[lo])||!Number.isFinite(speed[hi])||!Number.isFinite(speed[i]))continue;
+  const lon=(speed[hi]-speed[lo])/dt/G;let lat=null;
+  if(speed[i]>2&&Number.isFinite(unwrapped[hi])&&Number.isFinite(unwrapped[lo]))lat=-speed[i]*(unwrapped[hi]-unwrapped[lo])/dt/G;
+  const clamp=v=>v===null||Math.abs(v)>2.5?null:v;table.set(pts[i].row,[clamp(lat),clamp(lon),lat===null?null:clamp(Math.hypot(lat,lon))]);}
+ return table;
+}
+const valueBeforeGpsG=widgetValue;
+widgetValue=function(w,s,p){const c=['lateralG','longitudinalG','g'].includes(w?.metric)?selectedChannel(w,s):null;if(!c?.virtual?.startsWith('gps-'))return valueBeforeGpsG(w,s,p);if(!p)return null;const v=gpsGTable(s).get(p.row);if(!v)return null;const r=v[{'gps-lat':0,'gps-lon':1,'gps-g':2}[c.virtual]];return r===null?null:Math.round(r*1000)/1000;};
+// Gauges that hide without data (v0.1.153, 簡易 · RaceChrono layout): a widget with hideWithoutData is left out of
+// 乾淨預覽 / export when its session has no column for its metric at all (a GPS-only CSV has no RPM, throttle, gear…).
+// While editing (乾淨預覽 off) it stays visible so it can be moved. Momentary gaps in a column that exists still show "—".
+function widgetHasData(w){const s=sessions[w.source];if(!s?.points?.length)return true;if(w.metric==='lap')return true;if(w.metric==='gps')return s.map?.lat!=null&&s.map?.lon!=null;if(selectedChannel(w,s))return true;const col=s.map?.[w.metric];return col!=null&&channelRegistry(s).some(c=>c.index===col&&c.count>0);}
+// Installed after every script ran: later files (presets, sim-hud…) replace hud() and some designs return early.
+function installAutoHide(){const hudBeforeAutoHide=hud;hud=function(w,at){if(w.hideWithoutData&&document.getElementById('clean')?.checked&&!widgetHasData(w))return '';return hudBeforeAutoHide(w,at);};}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installAutoHide,{once:true});else setTimeout(installAutoHide,0);
