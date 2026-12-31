@@ -1,0 +1,536 @@
+{
+  "version": 1,
+  "name": "自訂版面 1",
+  "presetSource": 1,
+  "dual": true,
+  "widgets": [
+    {
+      "id": 16,
+      "source": 1,
+      "metric": "gps",
+      "style": "number",
+      "x": 1,
+      "y": 0.5,
+      "w": 18,
+      "color": "#b5df7a",
+      "theme": "race",
+      "appearance": {
+        "valueColor": "#78e0cf",
+        "backgroundOpacity": 0,
+        "showTitle": false,
+        "borderWidth": 0,
+        "title": ""
+      }
+    },
+    {
+      "id": 17,
+      "source": 1,
+      "metric": "lap",
+      "style": "number",
+      "x": 1.8,
+      "y": 19.5,
+      "w": 18,
+      "color": "#70cedb",
+      "theme": "race",
+      "design": "race-timing",
+      "appearance": {
+        "backgroundOpacity": 0,
+        "titleScale": 100,
+        "valueScale": 100,
+        "titleColor": "#a4bac8",
+        "valueColor": "#78e0cf",
+        "borderWidth": 0,
+        "title": ""
+      },
+      "timingGrid": true
+    },
+    {
+      "id": 18,
+      "source": 1,
+      "metric": "throttle",
+      "style": "number",
+      "design": "sim-pedals-history",
+      "containerFormat": "single",
+      "x": 64.8,
+      "y": 75.9,
+      "w": 10,
+      "color": "#4fe3b5",
+      "appearance": {
+        "opacity": 100,
+        "backgroundOpacity": 0,
+        "backgroundColor": "#080c10",
+        "borderWidth": 0,
+        "borderColor": "#59636e",
+        "radius": 8,
+        "valueColor": "#f4f7f8",
+        "titleColor": "#a2abb4",
+        "unitColor": "#8d969f",
+        "title": ""
+      },
+      "inputs": {
+        "throttle": {
+          "metric": "throttle",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Accelerator position *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "brake": {
+          "metric": "brake",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Brake position *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "clutch": {
+          "metric": "clutch",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Clutch position *CANBUS",
+            "occurrence": 0
+          }
+        }
+      },
+      "pedalColors": {
+        "throttle": "#3ddc84",
+        "brake": "#ff4d5e",
+        "clutch": "#f2d35e"
+      },
+      "channel": {
+        "header": "Accelerator position *CANBUS",
+        "occurrence": 0
+      },
+      "channelGroup": "canbus",
+      "pedalHistorySeconds": 8,
+      "pedalHistoryBars": false
+    },
+    {
+      "id": 19,
+      "source": 1,
+      "metric": "gear",
+      "style": "number",
+      "design": "sim-drive",
+      "containerFormat": "single",
+      "x": 34.75760529007627,
+      "y": 75.91157702825889,
+      "w": 29.58268764586313,
+      "color": "#4fe3b5",
+      "appearance": {
+        "opacity": 100,
+        "backgroundOpacity": 0,
+        "backgroundColor": "#080c10",
+        "borderWidth": 0,
+        "borderColor": "#59636e",
+        "radius": 8,
+        "valueColor": "#f4f7f8",
+        "titleColor": "#a2abb4",
+        "unitColor": "#8d969f",
+        "title": ""
+      },
+      "inputs": {
+        "rpm": {
+          "metric": "rpm",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Rpm *CANBUS",
+            "occurrence": 0
+          },
+          "max": 8000
+        },
+        "gear": {
+          "metric": "gear",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Gear *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "speed": {
+          "metric": "speed",
+          "channelGroup": "gps",
+          "channel": {
+            "header": "Speed *GPS",
+            "occurrence": 0
+          }
+        },
+        "intake": {
+          "metric": "intake",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Intake temperature *CANBUS",
+            "occurrence": 0
+          },
+          "style": "number",
+          "disabled": true
+        },
+        "coolant": {
+          "metric": "coolant",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Coolant temperature *CANBUS",
+            "occurrence": 0
+          },
+          "style": "number",
+          "disabled": true
+        },
+        "ambientTemp": {
+          "metric": "ambientTemp",
+          "title": "室外溫度",
+          "unit": "°C",
+          "precision": 1,
+          "channelGroup": "canbus",
+          "style": "number",
+          "channel": {
+            "header": "Air temp *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "afr": {
+          "metric": "afr",
+          "title": "空燃比",
+          "unit": ":1",
+          "precision": 2,
+          "channelGroup": "canbus",
+          "style": "number",
+          "channel": {
+            "header": "Air fuel ratio *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "ignitionTiming": {
+          "metric": "ignitionTiming",
+          "title": "點火正時",
+          "unit": "°",
+          "precision": 1,
+          "channelGroup": "canbus",
+          "style": "number",
+          "channel": {
+            "header": "Timing advance *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "throttle": {
+          "metric": "throttle",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Accelerator position *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "brake": {
+          "metric": "brake",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Brake position *CANBUS",
+            "occurrence": 0
+          }
+        },
+        "clutch": {
+          "metric": "clutch",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Clutch position *CANBUS",
+            "occurrence": 0
+          }
+        }
+      },
+      "rpmLimit": 8000,
+      "channel": {
+        "header": "Gear *CANBUS",
+        "occurrence": 0
+      },
+      "channelGroup": "canbus",
+      "driveDetails": false,
+      "drivePedals": true,
+      "pedalColors": {
+        "throttle": "#3ddc84",
+        "brake": "#ff4d5e",
+        "clutch": "#f2d35e"
+      }
+    },
+    {
+      "id": 20,
+      "source": 1,
+      "metric": "g",
+      "style": "number",
+      "design": "sim-g",
+      "containerFormat": "single",
+      "x": 81.13068828213879,
+      "y": 75.70866514979143,
+      "w": 16.889078498293514,
+      "color": "#ff4d5e",
+      "appearance": {
+        "opacity": 100,
+        "backgroundOpacity": 0,
+        "backgroundColor": "#080c10",
+        "borderWidth": 0,
+        "borderColor": "#59636e",
+        "radius": 8,
+        "valueColor": "#f4f7f8",
+        "titleColor": "#a2abb4",
+        "unitColor": "#8d969f",
+        "title": ""
+      },
+      "inputs": {
+        "g": {
+          "metric": "g",
+          "channelGroup": "calc",
+          "channel": {
+            "header": "Combined acceleration *CALC",
+            "occurrence": 0
+          }
+        },
+        "lateralG": {
+          "metric": "lateralG",
+          "channelGroup": "calc",
+          "channel": {
+            "header": "Lateral acceleration *CALC",
+            "occurrence": 0
+          }
+        },
+        "longitudinalG": {
+          "metric": "longitudinalG",
+          "channelGroup": "calc",
+          "channel": {
+            "header": "Longitudinal acceleration *CALC",
+            "occurrence": 0
+          }
+        }
+      },
+      "max": 2,
+      "channel": {
+        "header": "Combined acceleration *CALC",
+        "occurrence": 0
+      },
+      "channelGroup": "calc"
+    },
+    {
+      "id": 21,
+      "source": 1,
+      "metric": "tyreTempFL",
+      "channelGroup": "canbus",
+      "style": "number",
+      "design": "tyres",
+      "containerFormat": "single",
+      "x": 3,
+      "y": 75,
+      "w": 12.5,
+      "color": "#40d68c",
+      "appearance": {
+        "backgroundOpacity": 0,
+        "backgroundColor": "#08141e",
+        "opacity": 100,
+        "titleColor": "#b8c9d9",
+        "valueColor": "#f1f6fc",
+        "unitColor": "#a9bacb",
+        "borderWidth": 0,
+        "radius": 8,
+        "showTitle": false,
+        "title": ""
+      },
+      "tyreSettings": {
+        "temperatureStops": [
+          30,
+          45,
+          60,
+          75
+        ],
+        "pressureUnit": "psi",
+        "calibrated": false
+      },
+      "channel": {
+        "header": "Tyre temp fl *CANBUS",
+        "occurrence": 0
+      }
+    },
+    {
+      "id": 22,
+      "source": 1,
+      "metric": "intake",
+      "style": "number",
+      "containerFormat": "table",
+      "cellCount": 5,
+      "columns": 1,
+      "cells": [
+        {
+          "metric": "intake",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Intake temperature *CANBUS",
+            "occurrence": 0
+          },
+          "style": "number",
+          "appearance": {
+            "valueColor": "#67dfd0",
+            "titleColor": "#a9bac8",
+            "unitColor": "#99aabb"
+          }
+        },
+        {
+          "metric": "coolant",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Coolant temperature *CANBUS",
+            "occurrence": 0
+          },
+          "style": "number",
+          "appearance": {
+            "valueColor": "#7db9ff",
+            "titleColor": "#a9bac8",
+            "unitColor": "#99aabb"
+          }
+        },
+        {
+          "metric": "ambientTemp",
+          "title": "室外溫度",
+          "unit": "°C",
+          "precision": 1,
+          "channelGroup": "canbus",
+          "style": "number",
+          "channel": {
+            "header": "Air temp *CANBUS",
+            "occurrence": 0
+          },
+          "appearance": {
+            "valueColor": "#a1dc86",
+            "titleColor": "#a9bac8",
+            "unitColor": "#99aabb"
+          }
+        },
+        {
+          "metric": "afr",
+          "title": "空燃比",
+          "unit": ":1",
+          "precision": 2,
+          "channelGroup": "canbus",
+          "style": "number",
+          "channel": {
+            "header": "Air fuel ratio *CANBUS",
+            "occurrence": 0
+          },
+          "appearance": {
+            "valueColor": "#f0cf79",
+            "titleColor": "#a9bac8",
+            "unitColor": "#99aabb"
+          }
+        },
+        {
+          "metric": "ignitionTiming",
+          "title": "點火正時",
+          "unit": "°",
+          "precision": 1,
+          "channelGroup": "canbus",
+          "style": "number",
+          "channel": {
+            "header": "Timing advance *CANBUS",
+            "occurrence": 0
+          },
+          "appearance": {
+            "valueColor": "#f4a477",
+            "titleColor": "#a9bac8",
+            "unitColor": "#99aabb"
+          }
+        }
+      ],
+      "x": 15.587373257287707,
+      "y": 76.53499507111674,
+      "w": 18,
+      "color": "#78e0cf",
+      "appearance": {
+        "opacity": 100,
+        "backgroundOpacity": 0,
+        "borderWidth": 0,
+        "title": "",
+        "showTitle": true,
+        "valueColor": "#f4f7f8",
+        "titleColor": "#a2abb4",
+        "unitColor": "#9aaab5",
+        "radius": 0
+      },
+      "channel": {
+        "header": "Intake temperature *CANBUS",
+        "occurrence": 0
+      },
+      "channelGroup": "canbus",
+      "tableRowHeight": 1.5
+    },
+    {
+      "id": 23,
+      "source": 1,
+      "metric": "steering",
+      "style": "number",
+      "design": "sim-steering",
+      "containerFormat": "single",
+      "x": 73.43663253697383,
+      "y": 74.73770699026672,
+      "w": 10,
+      "color": "#4fe3b5",
+      "appearance": {
+        "opacity": 100,
+        "backgroundOpacity": 0,
+        "backgroundColor": "#080c10",
+        "borderWidth": 0,
+        "borderColor": "#59636e",
+        "radius": 8,
+        "valueColor": "#f4f7f8",
+        "titleColor": "#a2abb4",
+        "unitColor": "#8d969f",
+        "title": ""
+      },
+      "inputs": {
+        "steering": {
+          "metric": "steering",
+          "channelGroup": "canbus",
+          "channel": {
+            "header": "Steering angle *CANBUS",
+            "occurrence": 0
+          }
+        }
+      },
+      "channel": {
+        "header": "Steering angle *CANBUS",
+        "occurrence": 0
+      },
+      "channelGroup": "canbus"
+    }
+  ],
+  "offsets": [
+    -768.613,
+    -768.613
+  ],
+  "trim": {
+    "start": 166.22709999999995,
+    "end": 309.99585,
+    "locked": false
+  },
+  "comparison": {
+    "ranges": [
+      {
+        "source": 0,
+        "start": 949.8401,
+        "end": 1078.60885,
+        "userSet": false
+      },
+      {
+        "source": 1,
+        "start": 1359.25752,
+        "end": 1487.24353,
+        "userSet": false
+      }
+    ],
+    "active": 0,
+    "pedalGroup": "canbus",
+    "speedGroup": "gps",
+    "visible": [
+      "throttle",
+      "brake",
+      "clutch",
+      "speed"
+    ],
+    "viewMode": "auto",
+    "followSpan": 30
+  },
+  "savedAt": "2026-12-13T05:58:25.754Z"
+}

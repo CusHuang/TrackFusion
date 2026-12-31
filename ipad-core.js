@@ -326,6 +326,348 @@ function decodeRCZSession(bytes,name){
 async function readRCZSession(file){if(!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.rcz')throw Error('Choose a RaceChrono RCZ.');const stat=await fs.stat(file);if(!stat.isFile()||stat.size>256*1024*1024)throw Error('RCZ exceeds 256 MB.');return decodeRCZSession(await fs.readFile(file),path.basename(file));}
 module.exports={decodeRCZSession,readRCZSession};
 
+},
+"insta-gps":function(module,exports,require,Buffer,__dirname,__filename){const fs=require('node:fs/promises');
+const MAGIC='8db42d694ccc418790edff439fe026bf';
+// Format references: ExifTool QuickTimeStream.pl and telemetry-parser/insta360.
+// Only read the trailer directory, metadata, and GPS blocks; never scan the video.
+function protobufFields(bytes){
+ let pos=0;const fields=new Map();
+ function varint(){let value=0n,shift=0n;for(let i=0;i<10;i++){if(pos>=bytes.length)throw Error('Truncated protobuf');const b=bytes[pos++];value|=BigInt(b&127)<<shift;if(!(b&128)){if(value>BigInt(Number.MAX_SAFE_INTEGER))return null;return Number(value);}shift+=7n;}throw Error('Invalid protobuf');}
+ while(pos<bytes.length){
+  const key=varint();if(!key)throw Error('Invalid metadata field');const field=Math.floor(key/8),wire=key%8;let value;
+  if(wire===0)value=varint();
+  else if(wire===1){if(pos+8>bytes.length)throw Error('Truncated double');value=bytes.readDoubleLE(pos);pos+=8;}
+  else if(wire===2){const len=varint();if(len===null||pos+len>bytes.length)throw Error('Truncated bytes');value=bytes.subarray(pos,pos+len);pos+=len;}
+  else if(wire===5){if(pos+4>bytes.length)throw Error('Truncated float');value=bytes.readUInt32LE(pos);pos+=4;}
+  else throw Error('Unsupported metadata wire type');
+  fields.set(field,value);
+ }
+ return fields;
+}
+async function readInstaGPS(file){
+ const handle=await fs.open(file,'r');
+ try{
+  const {size}=await handle.stat();if(size<78)return null;
+  async function read(offset,length){
+   if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset+length>size||length>32*1024*1024)throw Error('Invalid Insta360 record bounds');
+   const bytes=Buffer.alloc(length);let done=0;while(done<length){const result=await handle.read(bytes,done,length-done,offset+done);if(!result.bytesRead)throw Error('Truncated Insta360 record');done+=result.bytesRead;}return bytes;
+  }
+  let footer=await read(size-78,78);if(footer.subarray(-32).toString()!==MAGIC)return null;
+  const trailerLength=footer.readUInt32LE(38);if(trailerLength<78||trailerLength>size)throw Error('Invalid Insta360 trailer');
+  let relative=-78,directory=null,cursor=0,metadata=null;const points=[],seen=new Set();
+  for(let guard=0;guard<2048;guard++){
+   const id=footer.readUInt16LE(0),length=footer.readUInt32LE(2);relative-=length;
+   if(relative+trailerLength<0||relative+length>0)throw Error('Invalid Insta360 directory');
+   const offset=size+relative,key=id+':'+offset;
+   if(seen.has(key))throw Error('Insta360 directory cycle');seen.add(key);
+   if(id===0x101){if(length>2*1024*1024)throw Error('Oversized Insta360 metadata');metadata=protobufFields(await read(offset,length));}
+   else if(id===0x700){
+    if(length>16*1024*1024)throw Error('Oversized Insta360 GPS');
+    const data=await read(offset,length);
+    for(let p=0;p+53<=length;p+=53){
+     if(data[p+10]!==65)continue;
+     const seconds=Number(data.readBigUInt64LE(p)),milliseconds=data.readUInt16LE(p+8),ns=String.fromCharCode(data[p+19]),ew=String.fromCharCode(data[p+28]);
+     let lat=data.readDoubleLE(p+11),lon=data.readDoubleLE(p+20);if(ns==='S')lat=-Math.abs(lat);if(ew==='W'||ew==='O')lon=-Math.abs(lon);
+     const utc=seconds+milliseconds/1000,speedKmh=data.readDoubleLE(p+29)*3.6;
+     if(!/^[NS]$/.test(ns)||!/^[EWO]$/.test(ew)||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180||(!lat&&!lon)||milliseconds>=1000||utc<946684800||utc>7258118400||!Number.isFinite(speedKmh)||speedKmh<0||speedKmh>600)continue;
+     points.push({utc,lat,lon,speedKmh});
+    }
+   }else if(id===0){if(!length)break;if(length>65536)throw Error('Oversized Insta360 directory');if(!directory)directory=await read(offset,length);}
+   if(directory){let found=false;while(cursor+10<=directory.length){const type=directory.readUInt16LE(cursor),len=directory.readUInt32LE(cursor+2),off=directory.readUInt32LE(cursor+6);cursor+=10;if(type&&len&&off+len<trailerLength){relative=off+len-trailerLength;found=true;break;}}if(!found)break;}
+   else{relative-=6;if(relative+trailerLength<0)break;}
+   footer=await read(size+relative,6);
+  }
+  const anchorUTC=metadata?.get(36)/1000,totalTime=metadata?.get(10),timelapseInterval=metadata?.get(30)||0;
+  if(!Number.isFinite(anchorUTC)||anchorUTC<946684800||anchorUTC>7258118400)return {supported:false,reason:'missing-anchor'};
+  if(timelapseInterval>0)return {supported:false,reason:'retimed-video'};
+  points.sort((a,b)=>a.utc-b.utc);
+  const unique=points.filter((p,i)=>!i||p.utc!==points[i-1].utc);
+  return {supported:true,anchorUTC,totalTime,points:unique,anchorSource:'Insta360 GPS time anchor'};
+ }finally{await handle.close();}
+}
+module.exports={readInstaGPS,protobufFields};
+
+},
+"insta-imu":function(module,exports,require,Buffer,__dirname,__filename){const fs=require('node:fs/promises');
+const {protobufFields}=require('./insta-gps.cjs');
+const unsupported=reason=>({supported:false,reason});
+// Insta360 raw IMU layout, scale and timestamps: telemetry-parser/src/insta360/{record,mod}.rs.
+// Bounded trailer reads only. Yield after each chunk; never decode or scan the movie.
+async function readInstaIMU(file,duration){
+ if(!Number.isFinite(duration)||duration<=0||duration>86400)return unsupported('invalid-duration');
+ const handle=await fs.open(file,'r');
+ try{
+  const {size}=await handle.stat();
+  async function read(offset,length){if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset+length>size||length>2*1024*1024)throw Error('Invalid IMU bounds');const b=Buffer.alloc(length);let n=0;while(n<length){const r=await handle.read(b,n,length-n,offset+n);if(!r.bytesRead)throw Error('Truncated IMU');n+=r.bytesRead;}return b;}
+  if(size<78)return unsupported('no-imu');let footer=await read(size-78,78);if(footer.subarray(-32).toString()!=='8db42d694ccc418790edff439fe026bf')return unsupported('no-imu');
+  const trailer=footer.readUInt32LE(38);if(trailer<78||trailer>size)throw Error('Invalid IMU trailer');
+  let relative=-78,directory=null,cursor=0,metadata=null,record=null;const seen=new Set();
+  for(let guard=0;guard<256;guard++){
+   const id=footer.readUInt16LE(0),length=footer.readUInt32LE(2);relative-=length;const offset=size+relative;
+   if(relative+trailer<0||relative+length>0||seen.has(offset))throw Error('Invalid IMU directory');seen.add(offset);
+   if(id===0x101)metadata=protobufFields(await read(offset,length));
+   if(id===0x300)record={offset,length};
+   if(id===0){if(!length)break;if(length>65536)throw Error('Oversized IMU directory');if(!directory)directory=await read(offset,length);}
+   if(directory){let found=false;while(cursor+10<=directory.length){const type=directory.readUInt16LE(cursor),len=directory.readUInt32LE(cursor+2),off=directory.readUInt32LE(cursor+6);cursor+=10;if(type&&len&&off+len<trailer){relative=off+len-trailer;found=true;break;}}if(!found)break;}
+   else {relative-=6;if(relative+trailer<0)break;}
+   footer=await read(size+relative,6);
+  }
+  if(!record||!metadata)return unsupported('no-imu');
+  if(metadata.get(30)>0||metadata.get(59)>0||Math.abs((metadata.get(10)||duration)-duration)>Math.max(2,duration*.02))return unsupported('retimed-imu');
+  const raw=metadata.get(62)===1,firstFrame=metadata.get(24),delay=metadata.get(29)===1?(metadata.get(28)||0)/1000:0,itemSize=raw?20:56;
+  if(!Number.isFinite(firstFrame)||firstFrame<=0||record.length%itemSize||record.length>160*1024*1024)return unsupported('unsupported-imu');
+  const config=Buffer.isBuffer(metadata.get(65))?protobufFields(metadata.get(65)):null,range=config?.get(1);
+  if(raw&&(!Number.isFinite(range)||range<=0||range>256))return unsupported('unknown-imu-scale');
+  const scale=raw?range/32768:1,interval=Math.max(1/120,duration/175000),out=[];let bucket=null,previous=-Infinity,rawCount=0,firstTime=null,lastTime=null,firstValid=null,lastValid=null;
+  const flush=()=>{if(bucket){out.push(bucket.time/bucket.count,...bucket.acc.map(x=>x/bucket.count));bucket=null;}};
+  for(let begin=0;begin<record.length;begin+=8192*itemSize){
+   const data=await read(record.offset+begin,Math.min(8192*itemSize,record.length-begin));
+   for(let p=0;p<data.length;p+=itemSize){
+    const stamp=Number(data.readBigUInt64LE(p)),time=(stamp-firstFrame)/(raw?1e6:1000)-delay;
+    if(!Number.isSafeInteger(stamp)||!Number.isFinite(time)||time<=previous)throw Error('Discontinuous IMU clock');const gap=time-previous;previous=time;
+    const acc=[0,1,2].map(k=>raw?(data.readUInt16LE(p+8+k*2)-32768)*scale:data.readDoubleLE(p+8+k*8));
+    if(acc.some(x=>!Number.isFinite(x)||Math.abs(x)>256))throw Error('Invalid IMU acceleration');rawCount++;if(firstTime===null)firstTime=time;lastTime=time;
+    if(time<-.5||time>duration+.5)continue;if(!firstValid)firstValid=[time,...acc];lastValid=[time,...acc];const index=Math.floor(time/interval);
+    if(bucket&&(bucket.index!==index||gap>.05))flush();
+    if(!bucket)bucket={index,time:0,acc:[0,0,0],count:0};bucket.time+=time;bucket.count++;for(let k=0;k<3;k++)bucket.acc[k]+=acc[k];
+   }
+   await new Promise(resolve=>setImmediate(resolve));
+  }
+  flush();if(firstValid&&firstValid[0]<out[0])out.unshift(...firstValid);if(lastValid&&lastValid[0]>out[out.length-4])out.push(...lastValid);if(out.length<8||out.length>4*180000)return unsupported('insufficient-imu');
+  return {supported:true,version:1,unit:'G',samples:new Float64Array(out),rawCount,displayRate:Math.min(120,1/interval),rangeG:raw?range:null,firstTime,lastTime,timeSource:'Insta360 first-frame counter',averaged:true};
+ }finally{await handle.close();}
+}
+module.exports={readInstaIMU};
+
+},
+"dji-imu":function(module,exports,require,Buffer,__dirname,__filename){// DJI djmd acceleration, bounded MP4 table reads. Run in alignment-worker only.
+// Field definitions: telemetry-parser/src/dji/dvtm_library.proto (DJI metadata library).
+const fs=require('node:fs');
+function atoms(b){const out=[];for(let at=0;at+8<=b.length;){let n=b.readUInt32BE(at),h=8;if(n===1){if(at+16>b.length)throw Error('Truncated MP4');n=Number(b.readBigUInt64BE(at+8));h=16;}if(!n)n=b.length-at;if(!Number.isSafeInteger(n)||n<h||at+n>b.length)throw Error('Invalid MP4 atom');out.push({type:b.toString('ascii',at+4,at+8),data:b.subarray(at+h,at+n)});at+=n;}return out;}
+const child=(b,type)=>b&&atoms(b).find(a=>a.type===type)?.data;
+function fields(b){if(!Buffer.isBuffer(b))return new Map();let at=0;const out=new Map(),v=()=>{let n=0n,s=0n;for(let i=0;i<10;i++){if(at>=b.length)throw Error('Truncated protobuf');const x=b[at++];n|=BigInt(x&127)<<s;if(!(x&128)){const value=Number(n);if(!Number.isSafeInteger(value))throw Error('Large protobuf integer');return value;}s+=7n;}throw Error('Invalid varint');};while(at<b.length){const tag=v(),id=Math.floor(tag/8),wire=tag%8;if(!id)throw Error('Invalid protobuf tag');let x;if(wire===0)x=v();else if(wire===2){const n=v();if(at+n>b.length)throw Error('Invalid protobuf bytes');x=b.subarray(at,at+n);at+=n;}else if(wire===5){if(at+4>b.length)throw Error('Invalid protobuf float');x=b.readFloatLE(at);at+=4;}else if(wire===1){if(at+8>b.length)throw Error('Invalid protobuf double');x=b.readDoubleLE(at);at+=8;}else throw Error('Invalid protobuf wire');out.set(id,x);}return out;}
+const path=(b,ids)=>ids.reduce((value,id)=>fields(value).get(id),b);
+function readDJIIMU(file,duration){
+ if(!Number.isFinite(duration)||duration<=0||duration>86400)return {supported:false,reason:'invalid-duration'};
+ const fd=fs.openSync(file,'r');try{
+  const size=fs.fstatSync(fd).size,read=(at,n)=>{if(!Number.isSafeInteger(at)||!Number.isInteger(n)||at<0||n<0||at+n>size||n>32*1024*1024)throw Error('Invalid metadata bounds');const b=Buffer.alloc(n);let got=0;while(got<n){const r=fs.readSync(fd,b,got,n-got,at+got);if(!r)throw Error('Truncated metadata');got+=r;}return b;};
+  let moov;for(let at=0,guard=0;at+8<=size&&guard++<10000;){const h=read(at,Math.min(16,size-at));let n=h.readUInt32BE(),head=8;if(n===1){if(h.length<16)throw Error('Invalid extended MP4 atom');n=Number(h.readBigUInt64BE(8));head=16;}if(!n)n=size-at;if(!Number.isSafeInteger(n)||n<head||at+n>size)throw Error('Invalid MP4 size');if(h.toString('ascii',4,8)==='moov'){moov=read(at+head,n-head);break;}at+=n;}
+  if(!moov)return {supported:false,reason:'missing-video-imu'};
+  for(const tr of atoms(moov).filter(a=>a.type==='trak')){
+   const mdia=child(tr.data,'mdia'),table=child(child(mdia,'minf'),'stbl'),desc=child(table,'stsd');if(!desc||desc.length<16||desc.toString('ascii',12,16)!=='djmd')continue;
+   const edit=child(child(tr.data,'edts'),'elst');if(edit){const version=edit[0],count=edit.readUInt32BE(4);if(count!==1||version>1||(version?edit.readBigInt64BE(16)!==0n:edit.readInt32BE(12)!==0))return {supported:false,reason:'retimed-video'};}
+   if(child(table,'ctts'))return {supported:false,reason:'unsupported-imu-timing'};
+   const mdhd=child(mdia,'mdhd'),sz=child(table,'stsz'),sc=child(table,'stsc'),ts=child(table,'stts'),co64=child(table,'co64'),co=co64||child(table,'stco');if(!mdhd||!sz||!sc||!ts||!co)throw Error('Incomplete metadata tables');
+   const scale=mdhd.readUInt32BE(mdhd[0]?20:12),count=sz.readUInt32BE(8),fixed=sz.readUInt32BE(4),chunks=co.readUInt32BE(4),runs=sc.readUInt32BE(4),times=ts.readUInt32BE(4);if(!scale||count<2||count>3000000||!chunks||chunks>count||!runs||runs>chunks||times>count||(!fixed&&sz.length<12+count*4)||co.length<8+chunks*(co64?8:4)||sc.length<8+runs*12||ts.length<8+times*8)throw Error('Invalid metadata tables');
+   const offsets=new Float64Array(count),sizes=new Uint32Array(count),stamps=new Float64Array(count);let index=0,run=0,totalBytes=0;
+   for(let c=0;c<chunks;c++){while(run+1<runs&&sc.readUInt32BE(8+(run+1)*12)<=c+1)run++;const n=sc.readUInt32BE(12+run*12);let off=co64?Number(co.readBigUInt64BE(8+c*8)):co.readUInt32BE(8+c*4);if(!n||n>count-index)throw Error('Invalid chunk samples');for(let j=0;j<n;j++,index++){const len=fixed||sz.readUInt32BE(12+index*4);if(!len||len>1024*1024||off<0||off+len>size)throw Error('Invalid metadata packet');offsets[index]=off;sizes[index]=len;off+=len;totalBytes+=len;}}
+   if(index!==count||totalBytes>256*1024*1024)throw Error('Oversized metadata');index=0;let stamp=0;for(let i=0;i<times;i++){const n=ts.readUInt32BE(8+i*8),delta=ts.readUInt32BE(12+i*8);if(!n||!delta||index+n>count)throw Error('Invalid metadata clock');for(let j=0;j<n;j++,index++){stamps[index]=stamp/scale;stamp+=delta;}}
+   if(index!==count||Math.abs(stamp/scale-duration)>Math.max(1,duration*.01))return {supported:false,reason:'retimed-video'};
+   // oq101 (Osmo 360) shares FrameMeta.camera_frame_meta.camera_acc [3,2,10].
+   // Schema: telemetry-parser/src/dji/dvtm_oq101.proto. Keep a paired model gate.
+   const first=read(offsets[0],sizes[0]),proto=path(first,[1,1,1])?.toString(),model=path(first,[1,1,10])?.toString();if(!(proto==='dvtm_oq101.proto'?/^(?:DJI )?Osmo 360(?:\b|$)/.test(model||''):/^dvtm_(ow001|ac20\w*)\.proto$/.test(proto||'')&&/^DJI Osmo (Nano|Action)/.test(model||'')))return {supported:false,reason:'unsupported-imu-model'};
+   const mode=path(first,[2,3,7]);if(mode&&mode!==9&&mode!==7)return {supported:false,reason:'retimed-video'};
+   const base=path(first,[3,1,2]),out=[];let previous=-Infinity,lastCounter=null,lastTime=0,bucket=null;const interval=Math.max(1/30,duration/150000),flush=()=>{if(bucket){out.push(bucket.t/bucket.n,...bucket.a.map(x=>x/bucket.n));bucket=null;}};
+   for(let i=0;i<count;i++){const b=i?read(offsets[i],sizes[i]):first,counter=path(b,[3,1,2]),acc=fields(path(b,[3,2,10])),a=[2,3,4].map(k=>acc.has(k)?acc.get(k):0);if(!Number.isSafeInteger(counter)||counter<previous)throw Error('Invalid DJI counter');previous=counter;lastCounter=counter;lastTime=stamps[i];if(![2,3,4].some(k=>acc.has(k))||!a.every(x=>Number.isFinite(x)&&Math.abs(x)<1e6))continue;const bin=Math.floor(stamps[i]/interval);if(bucket&&bin!==bucket.bin)flush();if(!bucket)bucket={bin,n:0,t:0,a:[0,0,0]};bucket.n++;bucket.t+=stamps[i];for(let k=0;k<3;k++)bucket.a[k]+=a[k];}
+   flush();if(!Number.isFinite(base)||!lastTime||Math.abs((lastCounter-base)/1e6/lastTime-1)>.02)return {supported:false,reason:'retimed-video'};
+   if(!out.length)return {supported:false,reason:'missing-video-acceleration'};
+   if(out.length<120)return {supported:false,reason:'insufficient-imu-data'};
+   return {supported:true,version:1,unit:'device',model,provider:'DJI djmd',samples:new Float64Array(out),rawCount:count,duration,timeSource:'MP4 metadata sample timestamps'};
+  }
+  return {supported:false,reason:'missing-video-imu'};
+ }finally{fs.closeSync(fd);}
+}
+module.exports={readDJIIMU};
+
+},
+"imu-align":function(module,exports,require,Buffer,__dirname,__filename){// Orientation/sign-independent acceleration matching; no wall-clock assumptions.
+const failure=reason=>({ok:false,reason});
+function validate(flat,video=false){if(!flat||flat.length%4||flat.length<120||flat.length>4*180000)throw Error('Invalid IMU series');let last=-Infinity;for(let i=0;i<flat.length;i+=4){if(!Number.isFinite(flat[i])||flat[i]<(video?-.5:0)||flat[i]>86400||flat[i]<=last)throw Error('Invalid IMU time');last=flat[i];for(let k=1;k<4;k++)if(flat[i+k]!==null&&(!Number.isFinite(flat[i+k])||Math.abs(flat[i+k])>1e6))throw Error('Invalid acceleration');}}
+// Time-weighted box integration before resampling prevents high-rate vibration
+// from aliasing into low-frequency motion. Never integrate across missing axes
+// or >0.3-second gaps; original smoothing/confidence checks remain unchanged.
+function grid(flat,hz,smooth=.4){const origin=flat[0],last=flat[flat.length-4],n=Math.floor((last-origin)*hz)+1;if(n>2000000)throw Error('IMU duration limit');const out=Array.from({length:4},()=>new Float64Array(n).fill(NaN));let at=0;for(let i=0;i<n;i++){const t=origin+i/hz,lo=Math.max(origin,t-.5/hz),hi=Math.min(last,t+.5/hz),covered=[0,0,0],sum=[0,0,0];while(at+4<flat.length&&flat[at+4]<=lo)at+=4;for(let j=at;j+4<flat.length&&flat[j]<hi;j+=4){const a=flat[j],b=flat[j+4],dt=b-a,start=Math.max(lo,a),end=Math.min(hi,b);if(end<=start||dt>.3)continue;const f=((start+end)/2-a)/dt;for(let k=0;k<3;k++){const x=flat[j+k+1],y=flat[j+k+5];if(Number.isFinite(x)&&Number.isFinite(y)){sum[k]+=(x+(y-x)*f)*(end-start);covered[k]+=end-start;}}}for(let k=0;k<3;k++)if(covered[k]>0&&covered[k]>=(hi-lo)*.8)out[k][i]=sum[k]/covered[k];if(out.slice(0,3).every(a=>Number.isFinite(a[i])))out[3][i]=Math.hypot(out[0][i],out[1][i],out[2][i]);}
+ const radius=Math.round(smooth*hz/2);if(radius)for(const a of out){const sum=new Float64Array(n+1),count=new Uint32Array(n+1);for(let i=0;i<n;i++){sum[i+1]=sum[i]+(Number.isFinite(a[i])?a[i]:0);count[i+1]=count[i]+Number(Number.isFinite(a[i]));}for(let i=0;i<n;i++){const lo=Math.max(0,i-radius),hi=Math.min(n,i+radius+1),c=count[hi]-count[lo];a[i]=c>=(hi-lo)*.8?(sum[hi]-sum[lo])/c:NaN;}}
+ return {origin,series:out,hz};
+}
+function correlation(a,b,shift,start=0,end=a.length){let n=0,sx=0,sy=0,sxx=0,syy=0,sxy=0;for(let i=Math.max(0,Math.ceil(start),Math.ceil(shift)),stop=Math.min(a.length,Math.floor(end),Math.floor(b.length+shift)-1);i<stop;i++){const x=a[i],j=i-shift,lo=Math.floor(j),f=j-lo,y=b[lo]+(b[lo+1]-b[lo])*f;if(!Number.isFinite(x)||!Number.isFinite(y))continue;n++;sx+=x;sy+=y;sxx+=x*x;syy+=y*y;sxy+=x*y;}const vx=sxx-sx*sx/n,vy=syy-sy*sy/n;return {r:n>10&&vx>1e-12&&vy>1e-12?(sxy-sx*sy/n)/Math.sqrt(vx*vy):0,n,variance:Math.min(vx,vy)/n,varianceX:vx/n,varianceY:vy/n};}
+function coarseGrid(flat,hz){const origin=flat[0],n=Math.ceil((flat[flat.length-4]-origin)*hz)+1,sum=Array.from({length:4},()=>new Float64Array(n)),count=Array.from({length:4},()=>new Uint32Array(n));for(let i=0;i<flat.length;i+=4){const bin=Math.floor((flat[i]-origin)*hz),v=[flat[i+1],flat[i+2],flat[i+3]];v.push(v.every(Number.isFinite)?Math.hypot(...v):null);for(let k=0;k<4;k++)if(Number.isFinite(v[k])){sum[k][bin]+=v[k];count[k][bin]++;}}return {origin,hz,series:sum.map((a,k)=>{for(let i=0;i<n;i++)a[i]=count[k][i]?a[i]/count[k][i]:NaN;return a;})};}
+function variability(a){let n=0,s=0,ss=0;for(const v of a)if(Number.isFinite(v)){n++;s+=v;ss+=v*v;}return n?(ss-s*s/n)/n:0;}
+function matchIMUAtScale(video,groups,options={},smoothing=.4){
+ const bounded=options.seedOffset!==undefined;if(bounded&&(!Number.isFinite(options.seedOffset)||Math.abs(options.seedOffset)>86400||!Number.isFinite(options.searchRadiusSeconds)||options.searchRadiusSeconds<=0||options.searchRadiusSeconds>30))return failure('invalid-imu-window');
+ let coarseEvaluations=0,fineEvaluations=0,groupsSearched=0;const neighborhood=bounded?1.5:8;
+ if(!video?.supported)return failure(video?.reason||'missing-video-imu');
+ if(!Array.isArray(groups)||!groups.length||groups.length>64||groups.reduce((n,g)=>n+(g?.samples?.length||0),0)>4*180000)return failure('missing-csv-imu');
+ try{validate(video.samples,true);for(const g of groups)validate(g.samples);}catch{return failure('invalid-imu-data');}
+ const ranges=groups.map(g=>({start:g.samples[0],end:g.samples[g.samples.length-4]})).sort((a,b)=>a.start-b.start);if(ranges.some((r,i)=>i&&r.start<ranges[i-1].end-.01))return failure('discontinuous-csv-time');
+ const duration=video.samples[video.samples.length-4]-video.samples[0];if(duration<60)return failure('insufficient-imu-motion');
+ const candidates=[];for(let gi=0;gi<groups.length;gi++){
+  const group=groups[gi],span=group.samples[group.samples.length-4]-group.samples[0],short=Math.min(duration,span),hint=bounded?options.seedOffset-video.samples[0]+group.samples[0]:null,predicted=bounded?Math.max(0,Math.min(duration,span+hint)-Math.max(0,hint)):short,minOverlap=Math.max(45,predicted*.55);if(short<60||predicted<60)continue;groupsSearched++;
+  const hz=Math.min(2,2200/Math.max(duration,span)),a=coarseGrid(video.samples,hz),b=coarseGrid(group.samples,hz),sourceAxes=[0,1,2].sort((i,j)=>variability(b.series[j])-variability(b.series[i])).slice(0,2),pairs=sourceAxes.flatMap(j=>[0,1,2].map(i=>[i,j])).concat([[3,3]]);
+  for(const [ai,bi]of pairs){if(variability(a.series[ai])<1e-7||variability(b.series[bi])<1e-7)continue;const peaks=[];for(let lag=Math.max(Math.ceil(-b.series[bi].length+minOverlap*hz),bounded?Math.ceil((hint-options.searchRadiusSeconds)*hz):-Infinity);lag<=Math.min(a.series[ai].length-minOverlap*hz,bounded?Math.floor((hint+options.searchRadiusSeconds)*hz):Infinity);lag++){
+    coarseEvaluations++;const stat=correlation(a.series[ai],b.series[bi],lag);if(stat.n<minOverlap*hz)continue;const score=Math.abs(stat.r);if(score<.55)continue;const local=lag/hz+a.origin-video.samples[0],entry={gi,ai,bi,local,score,r:stat.r,hz,minOverlap,hint};const near=peaks.findIndex(p=>Math.abs(p.local-local)<neighborhood);if(near>=0){if(score>peaks[near].score)peaks[near]=entry;}else peaks.push(entry);peaks.sort((x,y)=>y.score-x.score);if(peaks.length>5)peaks.length=5;
+   }candidates.push(...peaks);
+  }
+ }
+ candidates.sort((a,b)=>b.score-a.score);const seed=candidates[0];if(!seed||seed.score<.85)return failure('low-imu-confidence');
+ const rival=candidates.find(c=>c.gi!==seed.gi||Math.abs(c.local-seed.local)>neighborhood);if(rival&&seed.score-rival.score<(bounded?.025:.08))return failure('ambiguous-imu-match');
+ const group=groups[seed.gi],hz=20,a=grid(video.samples,hz,smoothing),b=grid(group.samples,hz,smoothing),search=Math.max(1.5,1.5/seed.hz);let best=null;for(let delta=-search;delta<=search+.00001;delta+=.01){const offset=seed.local+delta;if(bounded&&Math.abs(offset-seed.hint)>options.searchRadiusSeconds+.000001)continue;fineEvaluations++;const stat=correlation(a.series[seed.ai],b.series[seed.bi],offset*hz);if(stat.n<seed.minOverlap*hz)continue;if(!best||Math.abs(stat.r)>Math.abs(best.r))best={offset,...stat};}
+ const reject=reason=>({...failure(reason),coarseCorrelation:seed.score,correlation:best?Math.abs(best.r):0,searchStatistics:{coarseEvaluations,fineEvaluations,groupsSearched}});
+ if(!best||Math.abs(best.r)<.9)return reject('low-imu-confidence');
+ if(bounded&&Math.abs(best.offset-seed.hint)>=options.searchRadiusSeconds-.15)return failure('imu-outside-gps-window');
+ if(bounded)for(let alternate=seed.hint-options.searchRadiusSeconds;alternate<=seed.hint+options.searchRadiusSeconds+.00001;alternate+=.1){if(Math.abs(alternate-best.offset)<1.99)continue;fineEvaluations++;const stat=correlation(a.series[seed.ai],b.series[seed.bi],alternate*hz);if(stat.n>=seed.minOverlap*hz&&Math.abs(stat.r)>=Math.abs(best.r)-.015)return failure('ambiguous-imu-match');}
+ const start=Math.max(0,best.offset),end=Math.min(a.series[0].length/hz,b.series[0].length/hz+best.offset),windows=[],count=end-start>=180?3:2,segments=[];
+ // Select informative intervals from both sensors before evaluating local agreement.
+ // A quiet tail cannot veto a strong drive, but conflicting active intervals still do.
+ for(let i=0;i<count;i++){const lo=start+(end-start)*i/count,hi=start+(end-start)*(i+1)/count,stat=correlation(a.series[seed.ai],b.series[seed.bi],best.offset*hz,lo*hz,hi*hz);segments.push({lo,hi,stat});}
+ const peakX=Math.max(...segments.map(w=>w.stat.varianceX||0)),peakY=Math.max(...segments.map(w=>w.stat.varianceY||0));let skippedQuietWindows=0;
+ for(const {lo,hi,stat:activity} of segments){
+  if(activity.n<(hi-lo)*hz*.7)return reject('unstable-imu-match');
+  if(count>=3&&activity.varianceX<peakX*.15&&activity.varianceY<peakY*.15){skippedQuietWindows++;continue;}
+  let local=null;for(let d=-.6;d<=.60001;d+=.02){const offset=best.offset+d;if(bounded&&Math.abs(offset-seed.hint)>options.searchRadiusSeconds+.000001)continue;const stat=correlation(a.series[seed.ai],b.series[seed.bi],offset*hz,lo*hz,hi*hz);if(stat.n<(hi-lo)*hz*.7)continue;if(!local||Math.abs(stat.r)>Math.abs(local.r))local={offset,...stat};}
+  if(!local||Math.abs(local.r)<.65||Math.sign(local.r)!==Math.sign(best.r))return reject('unstable-imu-match');
+  windows.push({start:lo,end:hi,offset:local.offset,r:local.r});
+ }
+ if(windows.length<2||windows.reduce((n,w)=>n+w.end-w.start,0)<(end-start)*.6)return reject('unstable-imu-match');const spread=Math.max(...windows.map(w=>w.offset))-Math.min(...windows.map(w=>w.offset));if(spread>.5)return reject('unstable-imu-match');
+ // A noisier active interval may corroborate the same lag without reaching .8.
+ // Require two independently strong intervals covering most of the overlap,
+ // and much tighter lag agreement; do not ignore contradictory active motion.
+ const partialConsensus=windows.some(w=>Math.abs(w.r)<.8),strong=windows.filter(w=>Math.abs(w.r)>=.9);
+ if(partialConsensus&&(strong.length<2||strong.reduce((n,w)=>n+w.end-w.start,0)<(end-start)*.6||spread>.1))return reject('unstable-imu-match');
+ const offset=Math.round((best.offset+a.origin-b.origin)*1000)/1000;
+ return {ok:true,searchMode:bounded?'gps-window':'full',searchRadiusSeconds:bounded?options.searchRadiusSeconds:null,searchStatistics:{coarseEvaluations,fineEvaluations,groupsSearched},method:'imu',chosenMethod:'imu',offset,imuOffset:offset,imuValidated:true,gpsValidated:false,correlation:Math.abs(best.r),signedCorrelation:best.r,windowValidation:partialConsensus?'strong-consensus':'all-active',videoAxis:seed.ai===3?'magnitude':'XYZ'[seed.ai],csvAxis:seed.bi===3?'magnitude':'XYZ'[seed.bi],fragment:String(group.fragment??''),overlapSeconds:best.n/hz,skippedQuietWindows,estimatedIMUTimingSpreadSeconds:spread,windows:windows.map(w=>({...w,offset:Math.round((w.offset+a.origin-b.origin)*1000)/1000}))};
+}
+// Retry vibration-obscured strong, unique coarse matches with bounded zero-phase
+// smoothing. Require two adjacent scales to independently validate the same lag.
+function matchIMU(video,groups,options={}){
+ const first=matchIMUAtScale(video,groups,options);
+ if(first.ok||!['low-imu-confidence','unstable-imu-match'].includes(first.reason)||!(first.coarseCorrelation>=.95))return first;
+ const passes=[first];let previous=null;
+ for(const smoothing of [1,1.5,2,2.5]){
+  const result=matchIMUAtScale(video,groups,options,smoothing);passes.push(result);
+  if(result.ok&&previous?.result.ok){const other=previous.result;
+   if(other.fragment===result.fragment&&other.videoAxis===result.videoAxis&&other.csvAxis===result.csvAxis&&Math.sign(other.signedCorrelation)===Math.sign(result.signedCorrelation)&&Math.abs(other.offset-result.offset)<=.1){
+    return {...result,filterValidation:'cross-checked',smoothingSeconds:smoothing,filterOffsetSpreadSeconds:Math.abs(other.offset-result.offset),filterChecks:[{smoothingSeconds:previous.smoothing,offset:other.offset,correlation:other.correlation},{smoothingSeconds:smoothing,offset:result.offset,correlation:result.correlation}],searchStatistics:{coarseEvaluations:passes.reduce((n,r)=>n+(r.searchStatistics?.coarseEvaluations||0),0),fineEvaluations:passes.reduce((n,r)=>n+(r.searchStatistics?.fineEvaluations||0),0),groupsSearched:result.searchStatistics.groupsSearched,filterPasses:passes.length}};
+   }
+  }
+  previous={result,smoothing};
+ }
+ return {...first,filterValidation:'not-consistent'};
+}
+module.exports={matchIMU,grid,correlation};
+
+},
+"auto-align":function(module,exports,require,Buffer,__dirname,__filename){const quantile=(values,fraction)=>{if(!values.length)return null;const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.floor(sorted.length*fraction))];};
+const fail=reason=>({ok:false,reason});
+function prepareCSV(input){
+ if(!Array.isArray(input)||input.length<2||input.length>30000)throw Error('Invalid CSV alignment samples');
+ const points=input.map(p=>{
+  if(!p||!Number.isFinite(p.t)||p.t<0||p.t>86400||!Number.isFinite(p.utc)||p.utc<946684800||p.utc>7258118400)throw Error('Invalid CSV clock');
+  const gps=Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180&&(p.lat!==0||p.lon!==0);
+  return {t:p.t,utc:p.utc,lat:gps?p.lat:null,lon:gps?p.lon:null};
+ }).sort((a,b)=>a.utc-b.utc);
+ const origins=points.map(p=>p.utc-p.t),origin=quantile(origins,.5);
+ if(quantile(origins,.99)-quantile(origins,.01)>.05)return {error:'discontinuous-csv-time'};
+ const gps=points.filter(p=>p.lat!==null).filter((p,i,a)=>!i||p.utc>a[i-1].utc);
+ return {points,gps,origin,duration:Math.max(...points.map(p=>p.t))};
+}
+function alignTelemetry(telemetry,input,videoDuration){
+ if(!telemetry?.supported)return fail(telemetry?.reason||'missing-video-gps');
+ if(!Number.isFinite(videoDuration)||videoDuration<=0)return fail('missing-video-duration');
+ if(Number.isFinite(telemetry.totalTime)&&Math.abs(telemetry.totalTime-videoDuration)>Math.max(2,videoDuration*.02))return fail('retimed-video');
+ let csv;try{csv=prepareCSV(input);}catch{return fail('missing-csv-time');}
+ if(csv.error)return fail(csv.error);
+ const {anchorUTC}=telemetry;
+ if(!Number.isFinite(anchorUTC))return fail('missing-anchor');
+ const overlapFor=offset=>Math.max(0,Math.min(videoDuration,offset+csv.duration)-Math.max(0,offset));
+ const clockOffset=csv.origin-anchorUTC;
+ if(overlapFor(clockOffset)<1)return fail('no-time-overlap');
+ if(csv.gps.length<2){return {ok:true,method:'time',offset:Math.round(clockOffset*1000)/1000,timeOffset:Math.round(clockOffset*1000)/1000,positionOffset:null,differenceMilliseconds:null,needsChoice:false,overlapSeconds:overlapFor(clockOffset),gpsValidated:false};}
+ const raw=telemetry.points.filter(p=>p.utc>=anchorUTC&&p.utc<=anchorUTC+videoDuration&&p.speedKmh>=30);
+ const stride=Math.max(1,Math.ceil(raw.length/2500)),video=raw.filter((_,i)=>i%stride===0);
+ if(video.length<30)return fail('insufficient-motion');
+ const cos=Math.cos(csv.gps[0].lat*Math.PI/180),sx=111320*cos,sy=111320;
+ const gps=csv.gps.map(p=>({utc:p.utc,x:p.lon*sx,y:p.lat*sy}));
+ const samples=video.map(p=>({utc:p.utc,x:p.lon*sx,y:p.lat*sy}));
+ function sample(utc){
+  if(utc<gps[0].utc||utc>gps.at(-1).utc)return null;
+  let low=0,high=gps.length-1;while(low+1<high){const mid=(low+high)>>1;if(gps[mid].utc<=utc)low=mid;else high=mid;}
+  const a=gps[low],b=gps[high],dt=b.utc-a.utc;if(dt>2)return null;
+  const r=dt?(utc-a.utc)/dt:0;return {x:a.x+(b.x-a.x)*r,y:a.y+(b.y-a.y)*r};
+ }
+ function score(points,shift){
+  const errors=[];for(const p of points){const q=sample(p.utc+shift);if(q)errors.push(Math.hypot(p.x-q.x,p.y-q.y));}
+  return {count:errors.length,median:quantile(errors,.5)??Infinity,p95:quantile(errors,.95)??Infinity};
+ }
+ function fit(points,start,end,step){let best={median:Infinity};for(let shift=start;shift<=end+step/10;shift+=step){const result=score(points,shift);if(result.count>=15&&result.median<best.median)best={shift,...result};}return best;}
+ const coarse=fit(samples,-8,8,.2);
+ if(!Number.isFinite(coarse.shift))return fail('insufficient-gps-overlap');
+ const best=fit(samples,coarse.shift-.2,coarse.shift+.2,.01);
+ if(best.count<30||Math.abs(best.shift)>7.8)return fail('gps-mismatch');
+ const timing=[];
+ for(const p of samples){
+  const at=p.utc+best.shift,q=sample(at),before=sample(at-.1),after=sample(at+.1);
+  if(!q||!before||!after)continue;
+  const vx=(after.x-before.x)/.2,vy=(after.y-before.y)/.2,speed2=vx*vx+vy*vy;
+  if(speed2>=Math.pow(30/3.6,2))timing.push(Math.abs(((p.x-q.x)*vx+(p.y-q.y)*vy)/speed2));
+ }
+ const p95Time=quantile(timing,.95),blockShifts=[];
+ const minTime=Math.max(samples[0].utc,gps[0].utc-best.shift),maxTime=Math.min(samples.at(-1).utc,gps.at(-1).utc-best.shift);
+ const blockLength=Math.max(30,(maxTime-minTime)/8);
+ for(let start=minTime;start<maxTime;start+=blockLength){
+  const chunk=samples.filter(p=>p.utc>=start&&p.utc<start+blockLength);
+  if(chunk.length<15)continue;const block=fit(chunk,best.shift-.6,best.shift+.6,.03);if(Number.isFinite(block.shift))blockShifts.push(block.shift);
+ }
+ const spread=blockShifts.length>1?Math.max(...blockShifts)-Math.min(...blockShifts):null;
+ if(best.median>8||best.p95>25||p95Time===null||p95Time>.5||spread===null||spread>.6)return fail('low-gps-confidence');
+ const offset=csv.origin-anchorUTC-best.shift,overlap=overlapFor(offset);
+ if(overlap<10)return fail('insufficient-gps-overlap');
+ const timeOffset=Math.round(clockOffset*1000)/1000,positionOffset=Math.round(offset*1000)/1000,differenceMilliseconds=Math.abs(Math.round((positionOffset-timeOffset)*1000));
+ return {ok:true,method:'gps-time',offset:positionOffset,timeOffset,positionOffset,differenceMilliseconds,needsChoice:differenceMilliseconds>500,gpsValidated:true,gpsClockShiftSeconds:Math.round(best.shift*1000)/1000,matchedPoints:best.count,medianPositionErrorMeters:best.median,p95PositionErrorMeters:best.p95,estimatedGPSTimingP95Seconds:p95Time,clockSpreadSeconds:spread,overlapSeconds:overlap};
+}
+module.exports={alignTelemetry,prepareCSV};
+
+},
+"alignment-worker":function(module,exports,require,Buffer,__dirname,__filename){const {parentPort,workerData}=require('node:worker_threads');
+(async()=>{if(workerData.operation==='read'){const {readDJIIMU}=require('./dji-imu.cjs'),{readInstaIMU}=require('./insta-imu.cjs');const dji=readDJIIMU(workerData.file,workerData.duration);parentPort.postMessage(dji.supported||dji.reason!=='missing-video-imu'?dji:await readInstaIMU(workerData.file,workerData.duration));}else if(workerData.operation==='match')parentPort.postMessage(require('./imu-align.cjs').matchIMU(workerData.video,workerData.groups,workerData.options));else throw Error('Unknown alignment operation');})().catch(error=>{parentPort.postMessage({ok:false,supported:false,reason:'invalid-imu-data',error:error.message});});
+
+},
+"alignment-service":function(module,exports,require,Buffer,__dirname,__filename){const {Worker}=require('node:worker_threads'),path=require('node:path');
+const {readInstaGPS}=require('./insta-gps.cjs'),{alignTelemetry,prepareCSV}=require('./auto-align.cjs');
+function alignCameraClock(info,input){
+ const tags=[info.video?.tags?.creation_time,info.format?.tags?.creation_time].filter(Boolean);
+ if(!tags.length)return {ok:false,reason:'missing-video-time'};
+ if(tags.some(t=>typeof t!=='string'||!/(?:Z|[+-]\d{2}:\d{2})$/i.test(t)))return {ok:false,reason:'invalid-camera-time'};
+ const clocks=tags.map(t=>Date.parse(t)/1000);if(clocks.some(t=>!Number.isFinite(t)||t<946684800||t>7258118400)||Math.max(...clocks)-Math.min(...clocks)>2)return {ok:false,reason:'invalid-camera-time'};
+ if(!Number.isFinite(info.duration)||info.duration<=0||Math.abs(Number(info.video?.start_time)||0)>.05)return {ok:false,reason:'unsupported-camera-timeline'};
+ let csv;try{csv=prepareCSV(input);}catch{return {ok:false,reason:'missing-csv-time'};}if(csv.error)return {ok:false,reason:csv.error};
+ const offset=Math.round((csv.origin-clocks[0])*1000)/1000;let overlap=0,start=csv.points[0].t,end=start;
+ const add=()=>{overlap+=Math.max(0,Math.min(info.duration,end+offset)-Math.max(0,start+offset));};
+ for(const p of csv.points.slice(1)){if(p.t-end>3){add();start=p.t;}end=p.t;}add();
+ if(overlap<1)return {ok:false,reason:'no-time-overlap'};
+ return {ok:true,method:'camera-time',chosenMethod:'camera-time',cameraTimeEstimated:true,gpsValidated:false,imuValidated:false,offset,overlapSeconds:overlap,cameraStartUTC:clocks[0],dataStartUTC:csv.origin};
+}
+function runAlignmentWorker(data){return new Promise(resolve=>{const worker=new Worker(path.join(__dirname,'alignment-worker.cjs'),{workerData:data});let done=false;const finish=value=>{if(done)return;done=true;clearTimeout(timer);worker.terminate().catch(()=>{});resolve(value);},timer=setTimeout(()=>finish({ok:false,supported:false,reason:'imu-analysis-timeout'}),45000);worker.once('message',finish);worker.once('error',()=>finish({ok:false,supported:false,reason:'invalid-imu-data'}));worker.once('exit',()=>finish({ok:false,supported:false,reason:'invalid-imu-data'}));});}
+async function alignAsset(asset,request){
+ const method=request.method||'auto';if(!['auto','position','imu'].includes(method)||!Array.isArray(request.csvPoints)||request.csvPoints.length>30000||request.imuGroups!==undefined&&(!Array.isArray(request.imuGroups)||request.imuGroups.length>64||request.imuGroups.reduce((n,g)=>n+(g?.samples?.length||0),0)>4*180000))return {ok:false,reason:'invalid-input'};
+ asset.gpsSyncPromise??=readInstaGPS(asset.file).catch(()=>({supported:false,reason:'invalid-video-gps'}));const gps=await asset.gpsSyncPromise;
+ const raw=alignTelemetry(gps,request.csvPoints,asset.info.duration),{timeOffset,differenceMilliseconds,needsChoice,...position}=raw;
+ if(method==='position')return position.ok&&position.gpsValidated?{...position,method:'gps',chosenMethod:'position'}:{ok:false,reason:position.reason||'missing-csv-gps'};
+ const coarse=position.ok&&position.gpsValidated?position:null;
+ const keepPosition=reason=>({...position,method:'gps',chosenMethod:'position',imuRefinement:{status:'not-applied',reason}});
+ const clockFallback=reason=>method==='auto'&&!coarse&&!['retimed-video','invalid-video-gps'].includes(raw.reason)&&(!gps?.supported||(gps.points||[]).filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180&&(p.lat!==0||p.lon!==0)).length<2)?{...alignCameraClock(asset.info,request.csvPoints),fallbackReason:reason}:{ok:false,reason};
+ if(!request.imuGroups?.length)return method==='imu'?{ok:false,reason:'missing-csv-imu'}:coarse?keepPosition('missing-csv-imu'):clockFallback('missing-csv-imu');
+ asset.alignmentIMUPromise??=runAlignmentWorker({operation:'read',file:asset.file,duration:asset.info.duration});const video=await asset.alignmentIMUPromise;
+ if(!video.supported){const reason=video.reason||'missing-video-imu',failure={ok:false,reason};return method==='auto'?(coarse?keepPosition(reason):['missing-video-imu','missing-video-acceleration','no-imu','unsupported-imu-model'].includes(reason)?clockFallback(reason):failure):failure;}
+ const matchOptions=coarse?{seedOffset:coarse.offset,searchRadiusSeconds:5}:undefined;
+ const result=await runAlignmentWorker({operation:'match',video,groups:request.imuGroups,options:matchOptions});
+ if(!result.ok)return method==='auto'&&coarse?keepPosition(result.reason):result;
+ if(coarse){result.gpsValidated=true;result.positionOffset=coarse.offset;result.coarsePositionOffset=coarse.offset;result.refinementSeconds=Math.round((result.offset-coarse.offset)*1000)/1000;result.estimatedGPSTimingP95Seconds=coarse.estimatedGPSTimingP95Seconds;result.imuRefinement={status:'applied',searchRadiusSeconds:5};}
+ return result;
+}
+module.exports={alignAsset,runAlignmentWorker,alignCameraClock};
+
 }};
  const cache=Object.create(null);
  const files=new Map();
@@ -340,13 +682,49 @@ module.exports={decodeRCZSession,readRCZSession};
   join:(...parts)=>parts.filter(Boolean).join('/').replace(/\/+/g,'/')
  };
  function registered(file){const value=files.get(file);if(!value){const error=Error('ENOENT: '+file);error.code='ENOENT';throw error;}return value;}
+ // A registered file is either bytes (small telemetry) or a Blob / File (a video: read by range, never whole).
+ const isBlob=value=>typeof Blob!=='undefined'&&value instanceof Blob;
+ const sizeOf=value=>isBlob(value)?value.size:value.length;
+ // Range reads: FileReaderSync inside the core worker (needed by the synchronous DJI reader), else async slices.
+ function rangeSync(value,position,length){
+  if(!isBlob(value))return value.subarray(position,position+length);
+  if(typeof FileReaderSync==='undefined')throw Error('Synchronous video reads need the core worker');
+  return new Uint8Array(new FileReaderSync().readAsArrayBuffer(value.slice(position,position+length)));
+ }
+ async function range(value,position,length){
+  if(!isBlob(value)||typeof FileReaderSync!=='undefined')return rangeSync(value,position,length);
+  return new Uint8Array(await value.slice(position,position+length).arrayBuffer());
+ }
+ const readArgs=(args)=>{if(args[0]&&typeof args[0]==='object'&&!ArrayBuffer.isView(args[0]))args=[args[0].buffer,args[0].offset,args[0].length,args[0].position];const [buffer,offset=0,length=buffer.length-offset,position=0]=args;return {buffer,offset,length:Math.max(0,length),position:Number(position)||0};};
  const fsPromises={
-  async stat(file){const value=registered(file);return {size:value.length,isFile:()=>true,isDirectory:()=>false,mtime:new Date(0),mtimeMs:0};},
-  async readFile(file,options){const value=registered(file),encoding=typeof options==='string'?options:options?.encoding;return encoding?value.toString(encoding):value;}
+  async stat(file){const value=registered(file);return {size:sizeOf(value),isFile:()=>true,isDirectory:()=>false,mtime:new Date(0),mtimeMs:0};},
+  async readFile(file,options){const value=registered(file);if(isBlob(value))throw Error('Whole-file reads are not allowed for videos');const encoding=typeof options==='string'?options:options?.encoding;return encoding?value.toString(encoding):value;},
+  async open(file){const value=registered(file);return {
+   async stat(){return {size:sizeOf(value),isFile:()=>true};},
+   async read(...args){const {buffer,offset,length,position}=readArgs(args);const bytes=await range(value,position,Math.min(length,Math.max(0,sizeOf(value)-position)));buffer.set(bytes,offset);return {bytesRead:bytes.length,buffer};},
+   async close(){}
+  };}
  };
+ const descriptors=new Map();let nextFd=3;
+ const fsSync={
+  promises:fsPromises,
+  openSync(file){registered(file);const fd=nextFd++;descriptors.set(fd,file);return fd;},
+  fstatSync(fd){const file=descriptors.get(fd);if(!file)throw Error('EBADF');return {size:sizeOf(registered(file)),isFile:()=>true};},
+  readSync(fd,...args){const file=descriptors.get(fd);if(!file)throw Error('EBADF');const value=registered(file),{buffer,offset,length,position}=readArgs(args);const bytes=rangeSync(value,position,Math.min(length,Math.max(0,sizeOf(value)-position)));buffer.set(bytes,offset);return bytes.length;},
+  closeSync(fd){descriptors.delete(fd);}
+ };
+ // worker_threads for alignment-service.cjs: each "Worker" runs a fresh copy of alignment-worker.cjs here.
+ const workerThreads={Worker:class{
+  constructor(file,{workerData}){this.listeners={};const parentPort={postMessage:value=>this.emit('message',value)};
+   setTimeout(()=>{try{const module={exports:{}};factories['alignment-worker'].call(module.exports,module,module.exports,spec=>key(spec)==='worker_threads'?{parentPort,workerData}:require(spec),Buffer,'/core','/core/alignment-worker');}catch(error){this.emit('error',error);}},0);}
+  once(event,fn){(this.listeners[event]||=[]).push(fn);return this;}
+  emit(event,value){for(const fn of (this.listeners[event]||[]).splice(0))fn(value);}
+  terminate(){return Promise.resolve(0);}
+ }};
  const builtins={
   'fs/promises':fsPromises,
-  fs:{promises:fsPromises},
+  fs:fsSync,
+  worker_threads:workerThreads,
   path:pathShim,
   zlib:{inflateRawSync(input,options={}){return Buffer.fromBytes(require('tf-inflate').inflateRaw(input,options.maxOutputLength??Infinity));}}
  };
@@ -366,8 +744,24 @@ module.exports={decodeRCZSession,readRCZSession};
   // Main telemetry RCZ: identical to desktop telemetry-worker.cjs (readRCZSession).
   rczSession:({name,bytes})=>withFile(name,bytes,file=>require('rcz-session').readRCZSession(file)),
   // Best-lap reference RCZ: identical to desktop reference:pick (readRCZ).
-  rczReference:({name,bytes})=>withFile(name,bytes,file=>require('rcz').readRCZ(file))
+  rczReference:({name,bytes})=>withFile(name,bytes,file=>require('rcz').readRCZ(file)),
+  // Automatic alignment: desktop alignment-service.cjs alignAsset on the original video File (range reads only).
+  autoAlign:({id,name,file,info,request})=>alignmentAsset(id,name,file,info).then(asset=>require('alignment-service').alignAsset(asset,request||{})),
+  // Video IMU for G widgets: desktop main.cjs video:imu (readInstaIMU), cached per video.
+  readVideoIMU:({id,name,file,info})=>alignmentAsset(id,name,file,info).then(asset=>asset.imuPromise??=require('insta-imu').readInstaIMU(asset.file,asset.info.duration).catch(()=>({supported:false,reason:'imu-read-failed'})))
  };
+ // One asset per imported video, like the desktop approved map: GPS / IMU reads are cached on it.
+ const videos=new Map();
+ async function alignmentAsset(id,name,file,info){
+  if(!isBlob(file))throw Error('Video file unavailable');
+  const keyId=String(id||name);let asset=videos.get(keyId);
+  if(asset&&asset.size===file.size){files.set(asset.file,file);return asset;}
+  if(asset)files.delete(asset.file);
+  asset={file:'/video/'+keyId.replace(/[^A-Za-z0-9._-]/g,'_'),size:file.size,info:info||{}};files.set(asset.file,file);videos.set(keyId,asset);
+  // Keep a few recent videos (A, B and screen panels); older ones are released.
+  while(videos.size>6){const [oldest,old]=videos.entries().next().value;videos.delete(oldest);files.delete(old.file);}
+  return asset;
+ }
  const api={require,Buffer,commands,run:(cmd,args)=>{const fn=commands[cmd];if(!fn)return Promise.reject(Error('Unknown core command '+cmd));return Promise.resolve().then(()=>fn(args||{}));}};
  if(typeof scope.importScripts==='function'&&typeof scope.document==='undefined'){
   scope.onmessage=async event=>{const {id,cmd,args}=event.data||{};try{scope.postMessage({id,ok:true,value:await api.run(cmd,args)});}catch(error){scope.postMessage({id,ok:false,error:String(error?.message||error)});}};

@@ -75,6 +75,14 @@
   return {codec,pixelFormat:bits>8?'yuv420p10le':'yuv420p',bits,hdr,fps,frameRate:rational(info),rotation:Number(info.rotation)||0,sampleAspectRatio:'1:1',width:Number(info.width)||1920,height:Number(info.height)||1080,bitrate:Number(info.bitrate)||50000000,contentType:codec==='hevc'?`video/mp4; codecs="hvc1.${profile}.${compat}.L153.B0"`:'video/mp4; codecs="avc1.640033"'};
  }
  function remember(entry){if(!entry)return null;const asset={...entry,mediaId:entry.id};if(entry.kind==='video')asset.videoMetadata=videoMetadata(entry.info);assets.set(entry.id,asset);return asset;}
+ // What the core worker needs for one video: the original File and ffprobe-like info (duration, creation time).
+ async function alignmentJob(id){
+  const asset=assets.get(id);if(!asset||!web||!window.trackFusionCore)return null;
+  let file;try{file=await web.readFile(asset.mediaId);}catch{return null;}
+  const created=Number(asset.info?.created);
+  const info={duration:Number(asset.info?.duration)||0,video:{start_time:0,tags:{}},format:{tags:Number.isFinite(created)&&created>0?{creation_time:new Date(created*1000).toISOString()}:{}}};
+  return {id:asset.mediaId,name:asset.name,file,info};
+ }
  function videoResult(asset){return {id:asset.id,name:asset.name,codec:asset.videoMetadata?.codec||'',duration:asset.info?.duration||0,videoMetadata:asset.videoMetadata};}
  // ---- file reading -----------------------------------------------------------------------------------------------
  // Prefer a direct file:// XHR (enabled natively when WebKit allows it); otherwise stream base64 chunks from Swift.
@@ -134,9 +142,14 @@
   readPreviewSegment:async()=>{throw Error('Preview segments are not used on iPad');},
   cancelVideo:async()=>true,
   onProgress:fn=>{listeners.progress.add(fn);return()=>listeners.progress.delete(fn);},
-  // Phase 2 ports Insta360/DJI IMU + GPS/IMU auto alignment to the worker.
-  readVideoIMU:async()=>({supported:false,reason:'ipad-unavailable'}),
-  autoAlign:async()=>({ok:false,reason:'ipad-unavailable'}),
+  // Video IMU and GPS / IMU auto alignment run the desktop code in the core worker on the stored original file
+  // (web build, v0.1.148). The Playground build has no File to hand over and keeps reporting them unavailable.
+  readVideoIMU:async id=>{const job=await alignmentJob(id);return job?window.trackFusionCore.run('readVideoIMU',job,[],300000):{supported:false,reason:'ipad-unavailable'};},
+  autoAlign:async request=>{
+   if(!Array.isArray(request?.csvPoints)||request.csvPoints.length>30000)return {ok:false,reason:'invalid-input'};
+   const job=await alignmentJob(request.videoId);if(!job)return {ok:false,reason:'ipad-unavailable'};
+   return window.trackFusionCore.run('autoAlign',{...job,request:{method:request.method,csvPoints:request.csvPoints,imuGroups:request.imuGroups}},[],300000);
+  },
   // ---- telemetry ----
   pickCSV:async()=>{const asset=await pick('telemetry');return asset?readTelemetryAsset(asset):null;},
   importDroppedTelemetry:async file=>{if(web&&file instanceof Blob)return readTelemetryAsset(remember(await web.importFile(file,'telemetry')));return readDroppedRCZ(file,'rczSession');},

@@ -132,7 +132,8 @@
  }
  const child=(view,box,type)=>box&&boxes(view,box.start,box.end).find(item=>item.type===type);
  const path=(view,box,...types)=>types.reduce((current,type)=>child(view,current,type),box);
- function timing(view,box){if(!box)return null;const v1=view.getUint8(box.start)===1,at=box.start+4+(v1?16:8);return {timescale:view.getUint32(at),duration:v1?view.getUint32(at+4)*4294967296+view.getUint32(at+8):view.getUint32(at+4)};}
+ // created: seconds since 1904-01-01 (mvhd/mdhd creation_time), as ffprobe reports creation_time on desktop.
+ function timing(view,box){if(!box)return null;const v1=view.getUint8(box.start)===1,at=box.start+4+(v1?16:8),created=v1?view.getUint32(box.start+4)*4294967296+view.getUint32(box.start+8):view.getUint32(box.start+4);return {timescale:view.getUint32(at),duration:v1?view.getUint32(at+4)*4294967296+view.getUint32(at+8):view.getUint32(at+4),created};}
  function parseMoov(view,moov){
   const movie=timing(view,child(view,moov,'mvhd'));
   for(const trak of boxes(view,moov.start,moov.end).filter(box=>box.type==='trak')){
@@ -150,6 +151,8 @@
    if(stts){const count=view.getUint32(stts.start+4);let best=0,bestDelta=0;for(let i=0,at=stts.start+8;i<count&&at+8<=stts.end;i++,at+=8){const n=view.getUint32(at),delta=view.getUint32(at+4);frames+=n;if(n>best&&delta>0){best=n;bestDelta=delta;}}if(bestDelta>0){info.frameDuration={value:bestDelta,timescale:media.timescale};info.fps=media.timescale/bestDelta;}}
    const trackSeconds=media.timescale?media.duration/media.timescale:0,movieSeconds=movie?.timescale?movie.duration/movie.timescale:0;
    info.duration=movieSeconds>0?movieSeconds:trackSeconds;
+   // Camera-clock fallback for automatic alignment (no GPS): movie creation time, UTC seconds.
+   for(const created of [movie?.created,media.created])if(created>2082844800+946684800){info.created=created-2082844800;break;}
    const stsz=child(view,stbl,'stsz');if(stsz&&trackSeconds>0){const fixed=view.getUint32(stsz.start+4),count=view.getUint32(stsz.start+8);let bytes=fixed*count;if(!fixed)for(let i=0,at=stsz.start+12;i<count&&at+4<=stsz.end;i++,at+=4)bytes+=view.getUint32(at);info.bitrate=Math.round(bytes*8/trackSeconds);}
    if(!frames&&!info.duration)continue;
    return info;
@@ -189,7 +192,18 @@
   if(document.body)show();else document.addEventListener('DOMContentLoaded',show,{once:true});
  }
  function applyUpdate(worker){wantReload=true;worker.postMessage('skipWaiting');}
- function offerUpdate(worker){notice('web-update-notice',say('TrackFusion 有新版本。','A new TrackFusion version is ready.'),[[say('更新','Update'),()=>applyUpdate(worker)],[say('稍後','Later'),null]]);}
+ // The whole bar is the update button (user, v0.1.148); ✕ only hides it until the next check.
+ function offerUpdate(worker){
+  const show=()=>{
+   document.getElementById('web-update-notice')?.remove();
+   const bar=document.createElement('div');bar.id='web-update-notice';bar.className='web-notice web-update-notice';bar.setAttribute('role','status');
+   const go=document.createElement('button');go.type='button';go.className='web-update-go';go.textContent=say('有新版本，點此更新','New version available, tap to update');
+   go.onclick=()=>{go.disabled=true;go.textContent=say('正在更新…','Updating…');applyUpdate(worker);};
+   const close=document.createElement('button');close.type='button';close.className='web-update-close';close.textContent='✕';close.setAttribute('aria-label',say('稍後','Later'));close.onclick=()=>bar.remove();
+   bar.append(go,close);document.body.append(bar);
+  };
+  if(document.body)show();else document.addEventListener('DOMContentLoaded',show,{once:true});
+ }
  const serviceWorkers='serviceWorker' in navigator&&/^https?:$/.test(location.protocol);
  if(serviceWorkers){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(wantReload){wantReload=false;location.reload();}});
@@ -199,6 +213,8 @@
     offer();
     registration.addEventListener('updatefound',()=>{const installing=registration.installing;installing?.addEventListener('statechange',()=>{if(installing.state==='installed')offer();});});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')registration.update().catch(()=>{});});
+    // A home-screen app can stay open for hours: look for a new deployment every 30 minutes while visible.
+    setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine!==false)registration.update().catch(()=>{});},30*60*1000);
    }).catch(error=>console.warn('service worker',error));
   });
  }

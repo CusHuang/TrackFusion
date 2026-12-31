@@ -32,4 +32,7 @@ html.ipad-app input[type=checkbox]{width:18px;height:18px}
 .web-notice{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147482000;display:flex;align-items:center;gap:10px;max-width:min(760px,92vw);padding:10px 12px 10px 16px;background:#0d1520f2;color:#e8eef6;border:1px solid #42d9ee66;border-radius:10px;font-size:13px;line-height:1.4;box-shadow:0 6px 24px #0008}
 .web-notice span{flex:1}
 .web-notice button{flex:none}
-#web-update-notice{bottom:64px}
+.web-update-notice{top:14px;bottom:auto;padding:6px;border-color:#42d9ee}
+.web-update-notice .web-update-go{flex:1;min-height:40px;padding:8px 18px;background:#42d9ee;color:#061018;border:0;border-radius:7px;font-size:15px;font-weight:700}
+.web-update-notice .web-update-close{min-width:40px;min-height:40px;background:transparent;color:#e8eef6;border:0;font-size:16px}
+#web-update-notice{top:14px;bottom:auto}

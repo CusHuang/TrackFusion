@@ -25,10 +25,14 @@ if(new URLSearchParams(location.search).get('render')!=='export'){
  $('#preset-target').addEventListener('change',()=>{targetRevision++;modeRevision++;remember();});
  for(const button of [$('#single'),$('#dual'),$('#gps-sectors-mode')].filter(Boolean))button.addEventListener('click',()=>{modeRevision++;remember();});
  async function restore(){try{await restoreChoices();}finally{restored=true;}}
+ // Default layout (user, v0.1.148): the personal layout named 自訂1 / Custom1 when A has no remembered choice
+ // or only the built-in default; a reference preset or another personal layout chosen by the user still wins.
+ function defaultChoice(){const layout=allPersonalLayouts().find(item=>/^(自訂\s*1|Custom\s*1)$/i.test(String(item.name||'').trim()));return layout?'personal:'+layout.id:'';}
  async function restoreChoices(){
   const versions=[...revisions],targetVersion=targetRevision,modeVersion=modeRevision;
-  const data=await readMemory();if(!data)return;
+  const data=await readMemory()||{choices:['',''],target:0,dual:false};
   await refreshPersonalLayouts();
+  if(!data.choices[0])data.choices[0]=defaultChoice();
   for(let source=0;source<2;source++){
    const choice=data.choices[source],current=()=>revisions[source]===versions[source]&&(source===0||modeRevision===modeVersion);
    if(!choice||!current())continue;
