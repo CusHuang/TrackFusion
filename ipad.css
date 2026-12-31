@@ -1,0 +1,35 @@
+/* iPad-only adjustments (Swift Playgrounds and web builds). */
+html.ipad-app{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+html.ipad-app body{overscroll-behavior:none}
+html.ipad-web{touch-action:manipulation}
+/* AI assistants need the desktop CLI tools. */
+html.ipad-app .ai-account-buttons,html.ipad-app #ai-chat-panel,html.ipad-app #ai-account-dialog{display:none!important}
+/* No MP4 export on iPad (the user views/compares there); framing/scale stay because they also drive the preview. */
+html.ipad-app label:has(#export-hud),html.ipad-app #export-resolution,html.ipad-app #export-framerate,html.ipad-app #export-source-info,html.ipad-app #export-mp4,html.ipad-app #open-export-output,html.ipad-app #cancel-export,html.ipad-app #export-progress,html.ipad-app .lap-export-controls{display:none!important}
+/* Maps: one finger pans/taps, two fingers pinch (ipad.js turns the pinch into the existing wheel zoom). */
+html.ipad-app .dual-map-svg,html.ipad-app #sector-map-preview svg{touch-action:none;-webkit-user-select:none;user-select:none}
+/* Bigger touch targets for the small range handles and buttons. */
+html.ipad-app button,html.ipad-app select,html.ipad-app .button{min-height:30px}
+html.ipad-app input[type=range]{min-height:28px}
+html.ipad-app input[type=checkbox]{width:18px;height:18px}
+.ipad-tools{display:flex;gap:6px;align-items:center;margin-left:8px}
+.ipad-tools select{min-width:68px}
+#ipad-media-dialog{width:min(720px,92vw);max-height:80vh;overflow:auto;background:#0d1520;color:#e8eef6;border:1px solid #ffffff22;border-radius:10px;padding:14px 16px}
+#ipad-media-dialog::backdrop{background:#000a}
+.ipad-media-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ipad-media-note,.ipad-media-total{color:#9fb0c3;font-size:12px;margin:8px 0}
+.ipad-media-list{display:flex;flex-direction:column;gap:6px}
+.ipad-media-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;background:#ffffff0a;border-radius:8px}
+.ipad-media-row>div{min-width:0;display:flex;flex-direction:column;gap:2px}
+.ipad-media-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ipad-media-row small{color:#8ea0b4}
+.ipad-media-row button{flex:none}
+#ipad-copy-progress{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:6px;min-width:320px;max-width:80vw;padding:10px 14px;background:#0d1520f2;color:#e8eef6;border:1px solid #42d9ee66;border-radius:10px;font-size:13px;box-shadow:0 6px 24px #0008}
+#ipad-copy-progress[hidden]{display:none}
+#ipad-copy-progress progress{width:100%}
+.ipad-media-buttons{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+/* Web app notices (new version ready, add-to-home-screen tip). */
+.web-notice{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147482000;display:flex;align-items:center;gap:10px;max-width:min(760px,92vw);padding:10px 12px 10px 16px;background:#0d1520f2;color:#e8eef6;border:1px solid #42d9ee66;border-radius:10px;font-size:13px;line-height:1.4;box-shadow:0 6px 24px #0008}
+.web-notice span{flex:1}
+.web-notice button{flex:none}
+#web-update-notice{bottom:64px}

@@ -1,0 +1,9 @@
+'use strict';
+let alignmentModeSnapshot=null;
+const alignmentModeButton=document.createElement('button');alignmentModeButton.id='alignment-mode-button';alignmentModeButton.type='button';alignmentModeButton.textContent='對齊模式';alignmentModeButton.setAttribute('aria-pressed','false');$('#save').after(alignmentModeButton);
+function toggleAlignmentMode(force){const enter=force===undefined?!alignmentModeSnapshot:force;if(enter&&!alignmentModeSnapshot){alignmentModeSnapshot={panels:{...panelState},focus:focusSnapshot?JSON.parse(JSON.stringify(focusSnapshot)):null,clean:$('#clean').checked,timelineOpen:firstTimeline.open,trimLocked:trimState.locked};trimState.locked=false;focusSnapshot=null;panelState={left:true,right:true,bottom:false};$('#clean').checked=true;$('#screens').classList.add('clean');firstTimeline.open=true;document.body.classList.add('alignment-mode');renderPanelState();alignmentModeButton.textContent='返回編輯（Esc）';alignmentModeButton.setAttribute('aria-pressed','true')}
+ else if(!enter&&alignmentModeSnapshot){const saved=alignmentModeSnapshot;alignmentModeSnapshot=null;document.body.classList.remove('alignment-mode');panelState=saved.panels;focusSnapshot=saved.focus;$('#clean').checked=saved.clean;$('#screens').classList.toggle('clean',saved.clean);firstTimeline.open=saved.timelineOpen;trimState.locked=saved.trimLocked;renderPanelState();alignmentModeButton.textContent='對齊模式';alignmentModeButton.setAttribute('aria-pressed','false')}
+ updateRange();syncVideos(true);updateClock();requestAnimationFrame(fitPreviews);
+}
+alignmentModeButton.onclick=()=>toggleAlignmentMode();
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&alignmentModeSnapshot&&!window.apexTimelineScrubbing&&!event.target.closest?.('#video-time-input')){event.preventDefault();event.stopImmediatePropagation();toggleAlignmentMode(false)}},true);
