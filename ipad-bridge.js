@@ -181,6 +181,6 @@
   // iPadOS "desktop website" mode reports Macintosh, so a touch Mac UA counts as iPad.
   const ua=navigator.userAgent||'',ios=/iPad|iPhone|iPod/.test(ua)||(/Macintosh/.test(ua)&&(navigator.maxTouchPoints>1||'ontouchend' in document));
   if(web&&!ios&&/Windows|Macintosh|Mac OS X/.test(ua))document.documentElement.classList.add('web-desktop');
-  // v0.1.152 (user): iPad / iPhone are for watching, so 乾淨預覽 starts on there (still switchable).
-  if(!document.documentElement.classList.contains('web-desktop')){const clean=()=>{const box=document.getElementById('clean');if(!box||box.checked)return;box.checked=true;document.getElementById('screens')?.classList.add('clean');};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',clean);else clean();}}
+  // 乾淨預覽 is checked by default in index.html for every platform (v0.1.154); it used to be set here for iPad only.
+}
 })();
